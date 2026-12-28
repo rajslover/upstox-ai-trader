@@ -33,7 +33,9 @@ with tab2:
     if api_key:
         p1 = "https://upstox.com"
         p2 = "authorization/dialog?response_type=code"
-        login_url = f"{p1}{p2}&client_id={api_key}&redirect_uri=https://127.0.0.1"
+                from urllib.parse import urlencode
+        params = urlencode({"response_type": "code", "client_id": api_key, "redirect_uri": "https://127.0.0.1"})
+        login_url = "https://" + "https://upstox.com" + "/v2/login/authorization/dialog?" + params
 
         st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({login_url})")
         st.caption("Login ke baad browser error dikhayega. Upar URL bar se 'code=' ke baad wala hissa copy karein.")
