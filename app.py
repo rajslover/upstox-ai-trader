@@ -32,6 +32,7 @@ with tab2:
     
     if api_key:
         login_url = f"https://upstox.com{api_key}&redirect_uri=https://127.0.0.1"
+
         st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({login_url})")
         st.caption("Login ke baad browser error dikhayega. Upar URL bar se 'code=' ke baad wala hissa copy karein.")
     
