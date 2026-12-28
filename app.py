@@ -31,7 +31,9 @@ with tab2:
     api_secret = st.text_input("Upstox API Secret", type="password")
     
     if api_key:
-        login_url = "https://upstox.com{api_key}&redirect_uri=https://127.0.0.1"
+        p1 = "https://upstox.com"
+        p2 = "authorization/dialog?response_type=code"
+        login_url = f"{p1}{p2}&client_id={api_key}&redirect_uri=https://127.0.0.1"
 
         st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({login_url})")
         st.caption("Login ke baad browser error dikhayega. Upar URL bar se 'code=' ke baad wala hissa copy karein.")
