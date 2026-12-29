@@ -26,7 +26,7 @@ def render_extra_tabs(t_oc, t2, t3, t5, mode, s_dev, r_low, sl_pct, tgt_pct):
                 except Exception as oce:
                     st.error(f"Option Chain Error: {oce}")
 
-        with t2:
+    with t2:
         st.subheader("Live Upstox Account, MTM & Kill-Switch")
         max_loss = st.number_input("Daily Max Loss Kill-Switch (Rs)", min_value=500, value=3000, step=500)
         if st.session_state.tok:
