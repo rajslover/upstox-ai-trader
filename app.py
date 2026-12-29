@@ -51,7 +51,7 @@ def send_tg(msg):
     if d.get("tg_tok") and d.get("tg_id"):
         try:
             u = f"https://telegram.org{d['tg_tok']}/sendMessage"
-            requests.post(u, json={"chat_id": d["tg_id"], "text": f"⚡ QuantX Algo:\n{msg}"}, timeout=5)
+            requests.post(u, json={"chat_id": d["tg_id"], "text": f"QuantX Algo:\n{msg}"}, timeout=5)
         except Exception: pass
 
 def get_clients():
@@ -94,7 +94,6 @@ def compute_quant_metrics(df, curr):
     ema21 = float(c.ewm(span=21, adjust=False).mean().iloc[-1])
     std20 = float(c.rolling(20).std().iloc[-1])
     bb_up = float(c.rolling(20).mean().iloc[-1] + (2 * std20))
-    bb_dn = float(c.rolling(20).mean().iloc[-1] - (2 * std20))
     d = c.diff()
     rsi = float((100 - (100 / (1 + (d.where(d > 0, 0).rolling(14).mean() / (-d.where(d < 0, 0)).rolling(14).mean())))).iloc[-1])
     tr = pd.concat([df['h'] - df['l'], (df['h'] - c.shift()).abs(), (df['l'] - c.shift()).abs()], axis=1).max(axis=1)
@@ -102,7 +101,7 @@ def compute_quant_metrics(df, curr):
     v_avg = float(df['v'].rolling(10).mean().iloc[-1])
     vol_sp = round(float(df['v'].iloc[-1]) / v_avg, 2) if v_avg > 0 else 1.0
     dev = ((curr - sma25) / sma25) * 100
-    return {"sma25": sma25, "ema9": ema9, "ema21": ema21, "bb_up": bb_up, "bb_dn": bb_dn, "rsi": rsi, "atr": atr, "vol_sp": vol_sp, "dev": dev}
+    return {"sma25": sma25, "ema9": ema9, "ema21": ema21, "bb_up": bb_up, "rsi": rsi, "atr": atr, "vol_sp": vol_sp, "dev": dev}
 
 def place_bracket(mode, api, qty, prod, tok, name, ltpv, sl_pct, tgt_pct, tag):
     slp = round(ltpv * (1 - sl_pct / 100), 1)
@@ -134,7 +133,7 @@ def emergency_exit_all(o_api, p_api):
                 o_api.place_order(upstox_client.PlaceOrderRequest(qty, p.product, "DAY", lim, "PanicExit", p.instrument_token, "LIMIT", side, 0, 0.0, False), "2.0")
                 cnt += 1
     except Exception as e: st.error(f"Panic Exit Error: {e}")
-    send_tg(f"🚨 EMERGENCY EXIT: {cnt} positions closed & all pending orders cancelled.")
+    send_tg(f"EMERGENCY EXIT: {cnt} positions closed.")
     return cnt
 
 def run_backtest(tk, s_dev, r_low, sl_pct, tgt_pct):
@@ -165,11 +164,11 @@ def execute_scan(mode, strat, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high
     if mkt_guard and mode == "Live Trading (Real Money)":
         if now_dt.hour == 15 and now_dt.minute >= 15:
             c = emergency_exit_all(o_api, p_api)
-            st.warning(f"⏰ 3:15 PM Auto Square-Off! {c} positions squared off.")
+            st.warning(f"3:15 PM Auto Square-Off! {c} positions closed.")
             st.session_state.bot_running = False
             return
         if now_dt.hour < 9 or (now_dt.hour == 9 and now_dt.minute < 16) or (now_dt.hour == 15 and now_dt.minute >= 15) or now_dt.hour > 15:
-            st.info(f"🕒 Market Hours Guard ({now_t} IST): Live orders 9:16 AM – 3:14 PM ke beech hi lagenge.")
+            st.info(f"Market Hours Guard ({now_t} IST): Live orders 9:16 AM - 3:14 PM ke beech hi lagenge.")
             return
 
     rows = []
@@ -192,3 +191,5 @@ def execute_scan(mode, strat, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high
                 if sig == "WAIT" and strat in ("Hybrid AI (Best)", "Momentum Breakout (EMA + BB)"):
                     if not is_i and curr > m["ema9"] > m["ema21"] and curr >= m["bb_up"] and m["vol_sp"] >= 1.2:
                         sig, score = "BUY STK 🚀", min(100, int(60 + m["vol_sp"]*12))
+                    elif is_i and curr > m["ema9"] > m["ema21"] and m["rsi"] > 58:
+                        sig, score = "BUY CE 🚀", 70
