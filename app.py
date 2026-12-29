@@ -43,14 +43,15 @@ STOCKS = {
 @st.cache_data(ttl=3600)
 def load_fo():
     u = "".join(["ht", "tps://assets.", "upstox", ".com/market-quote/instruments/exchange/NSE.json.gz"])
-    data = json.loads(gzip.decompress(requests.get(u, timeout=15).content))
+    data = json.loads(gzip.decompress(requests.get(u, timeout=20).content))
     return [x for x in data if x.get("segment") == "NSE_FO" and x.get("instrument_type") in ("CE", "PE")]
 
 def get_opt(idx, spot, otype):
     nm = "NIFTY" if "NIFTY 50" in idx else "BANKNIFTY"
     stp = 50 if nm == "NIFTY" else 100
     atm = round(spot / stp) * stp
-    opts = sorted([x for x in load_fo() if x.get("name") == nm and x.get("strike_price") == atm and x.get("instrument_type") == otype], key=lambda x: x.get("expiry", 0))
+    opts = [x for x in load_fo() if (x.get("name") == nm or x.get("underlying_symbol") == nm) and float(x.get("strike_price", 0)) == float(atm) and x.get("instrument_type") == otype]
+    opts.sort(key=lambda x: x.get("expiry", 0))
     return opts[0] if opts else None
 
 def place_ord(api, qty, prod, tok, tag, slp):
@@ -74,7 +75,6 @@ with t2:
         if akey and asec and acode:
             try:
                 res = upstox_client.LoginApi().token(api_version="2.0", code=acode.strip(), client_id=akey.strip(), client_secret=asec.strip(), redirect_uri="https://127.0.0.1", grant_type="authorization_code")
-
                 st.session_state.tok = res.access_token
                 save_day(res.access_token, akey.strip(), asec.strip())
                 st.success("✅ Token Aaj Ke Liye Save Ho Gaya!")
@@ -103,12 +103,14 @@ with t1:
     max_tr = c5.number_input("Max Orders", min_value=1, max_value=5, value=2)
     st.divider()
 
-    b1, b2 = st.columns(2)
-    if b1.button("▶️ START SCANNER", use_container_width=True, type="primary"):
+    b1, b2, b3 = st.columns(3)
+    if b1.button("▶️ START", use_container_width=True, type="primary"):
         if not st.session_state.tok: st.error("Pehle Access Token daalein!")
         else: st.session_state.bot_running = True; st.rerun()
-    if b2.button("⏹️ STOP BOT", use_container_width=True):
+    if b2.button("⏹️ STOP", use_container_width=True):
         st.session_state.bot_running = False; st.rerun()
+    if b3.button("🔄 RESET TRADES", use_container_width=True):
+        st.session_state.exec_syms = []; st.session_state.logs = []; st.rerun()
 
     if st.session_state.bot_running:
         st.success("🟢 Active: Nifty/BankNifty (CE & PE) + 15 Stocks Scan Ho Rahe Hain")
@@ -135,34 +137,29 @@ with t1:
                         elif dev <= s_dev and rsi <= r_low: sig = "BUY STK 🟢"
                         rows.append({"Symbol": sym, "Token": tk, "Type": "INDEX" if is_i else "STOCK", "Spot/LTP": round(curr, 2), "25-MA": round(sma, 2), "Dev (%)": round(dev, 2), "RSI": round(rsi, 1), "Status": sig})
                 except Exception: pass
-                time.sleep(0.1)
+                time.sleep(0.08)
 
             if rows:
                 sdf = pd.DataFrame(rows).sort_values(by="Dev (%)", ascending=True)
-                st.dataframe(sdf.drop(columns=["Token"]), use_container_width=True)
                 for _, r in sdf[sdf["Status"] != "WAIT"].iterrows():
                     sym, st_txt = r["Symbol"], r["Status"]
                     if len(st.session_state.exec_syms) >= int(max_tr) or sym in st.session_state.exec_syms: continue
-                    if r["Type"] == "INDEX":
-                        opt = get_opt(sym, float(r["Spot/LTP"]), "CE" if "CE" in st_txt else "PE")
-                        if opt:
-                            ok, osym, qty = opt["instrument_key"], opt["trading_symbol"], int(opt["lot_size"]) * int(lots)
-                            oltp = float(list(q_api.ltp(symbol=ok, api_version="2.0").data.values())[0].last_price)
-                            slp = round(oltp * (1 - sl_pct / 100), 1)
-                            if mode == "Paper Trading (Safe)": st.session_state.logs.insert(0, f"[{now_t}] [PAPER OPT] BUY {osym} ({qty}) @ ₹{oltp} | SL @ ₹{slp}")
-                            else:
-                                eid, sid = place_ord(o_api, qty, "I", ok, "Idx_Opt", slp)
-                                st.session_state.logs.insert(0, f"[{now_t}] [LIVE OPT] BUY {osym} ({qty}) @ ₹{oltp} | ID:{eid} SL:{sid}")
-                            st.session_state.exec_syms.append(sym)
-                    else:
-                        ltpv, tk = float(r["Spot/LTP"]), r["Token"]
-                        slpts = ltpv * (sl_pct / 100)
-                        qty, slp = max(1, int((cap * (rsk / 100)) / slpts)), round(ltpv - slpts, 1)
-                        if mode == "Paper Trading (Safe)": st.session_state.logs.insert(0, f"[{now_t}] [PAPER STK] BUY {sym} ({qty}) @ ₹{ltpv} | SL @ ₹{slp}")
+                    try:
+                        if r["Type"] == "INDEX":
+                            opt = get_opt(sym, float(r["Spot/LTP"]), "CE" if "CE" in st_txt else "PE")
+                            if opt:
+                                ok, osym, qty = opt["instrument_key"], opt["trading_symbol"], int(opt["lot_size"]) * int(lots)
+                                oltp = float(list(q_api.ltp(symbol=ok, api_version="2.0").data.values())[0].last_price)
+                                slp = round(oltp * (1 - sl_pct / 100), 1)
+                                if mode == "Paper Trading (Safe)": st.session_state.logs.insert(0, f"[{now_t}] [PAPER OPT] BUY {osym} ({qty} Qty) @ ₹{oltp} | SL @ ₹{slp}")
+                                else:
+                                    eid, sid = place_ord(o_api, qty, "I", ok, "Idx_Opt", slp)
+                                    st.session_state.logs.insert(0, f"[{now_t}] [LIVE OPT] BUY {osym} ({qty}) @ ₹{oltp} | ID:{eid} SL:{sid}")
+                                st.session_state.exec_syms.append(sym)
+                            else: st.warning(f"{sym} ke liye ATM Option nahi mila.")
                         else:
-                            eid, sid = place_ord(o_api, qty, p_code, tk, "Stk", slp)
-                            st.session_state.logs.insert(0, f"[{now_t}] [LIVE STK] BUY {sym} ({qty}) @ ₹{ltpv} | ID:{eid} SL:{sid}")
-                        st.session_state.exec_syms.append(sym)
-        except Exception as e: st.error(f"Error: {e}")
-    else: st.info("Bot ruka hua hai. Shuru karne ke liye 'START SCANNER' dabayein.")
-
+                            ltpv, tk = float(r["Spot/LTP"]), r["Token"]
+                            slpts = ltpv * (sl_pct / 100)
+                            qty, slp = max(1, int((cap * (rsk / 100)) / slpts)), round(ltpv - slpts, 1)
+                            if mode == "Paper Trading (Safe)": st.session_state.logs.insert(0, f"[{now_t}] [PAPER STK] BUY {sym} ({qty} Qty) @ ₹{ltpv} | SL @ ₹{slp}")
+                            else:
