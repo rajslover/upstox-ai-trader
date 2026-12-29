@@ -73,7 +73,8 @@ with t2:
     if st.button("Generate & Save Daily Token"):
         if akey and asec and acode:
             try:
-                res = upstox_client.LoginApi().token("2.0", acode.strip(), akey.strip(), asec.strip(), "https://127.0.0.1", "authorization_code")
+                res = upstox_client.LoginApi().token(api_version="2.0", code=acode.strip(), client_id=akey.strip(), client_secret=asec.strip(), redirect_uri="https://127.0.0.1", grant_type="authorization_code")
+
                 st.session_state.tok = res.access_token
                 save_day(res.access_token, akey.strip(), asec.strip())
                 st.success("✅ Token Aaj Ke Liye Save Ho Gaya!")
