@@ -9,9 +9,6 @@ import pytz
 
 st.set_page_config(page_title="My AI Algo Trader", page_icon="📈", layout="centered")
 
-# ==========================================
-# SESSION STATE INITIALIZATION
-# ==========================================
 if "bot_running" not in st.session_state:
     st.session_state.bot_running = False
 if "executed_symbols" not in st.session_state:
@@ -22,9 +19,6 @@ if "logs" not in st.session_state:
 if st.session_state.bot_running:
     st_autorefresh(interval=60 * 1000, key="market_refresh")
 
-# ==========================================
-# LIQUID NIFTY 15 WATCHLIST (NSE_EQ)
-# ==========================================
 WATCHLIST = {
     "RELIANCE": "NSE_EQ|INE002A01018",
     "TCS": "NSE_EQ|INE467B01029",
@@ -47,9 +41,6 @@ st.title("📈 Upstox AI Algo Trader")
 
 tab1, tab2, tab3 = st.tabs(["🤖 Trading Bot", "🔑 Token Setup", "📜 Trade Logs"])
 
-# ==========================================
-# TAB 2: TOKEN SETUP (UNCHANGED & WORKING)
-# ==========================================
 with tab2:
     st.subheader("Rozana Access Token Generate Karein")
     api_key = st.text_input("Upstox API Key", type="password")
@@ -87,9 +78,6 @@ with tab2:
         else:
             st.warning("Kripya API Key, Secret aur Auth Code teeno bharein.")
 
-# ==========================================
-# TAB 1: MULTI-STOCK SCANNER + AUTO-ORDER
-# ==========================================
 with tab1:
     st.subheader("Takashi Kotegawa (25-MA Deviation) Multi-Stock Bot")
 
@@ -148,14 +136,12 @@ with tab1:
             quote_api = upstox_client.MarketQuoteApi(api_client)
             order_api = upstox_client.OrderApi(api_client)
 
-            # 1. Fetch Bulk Live LTP for all 15 stocks in 1 API call
             all_keys = ",".join(WATCHLIST.values())
             ltp_res = quote_api.ltp(symbol=all_keys, api_version="2.0")
             ltp_map = {}
             for _, item in ltp_res.data.items():
                 ltp_map[item.instrument_token] = float(item.last_price)
 
-            # 2. Scan each stock for 25-MA Deviation & RSI(14)
             scan_rows = []
             for sym, token_key in WATCHLIST.items():
                 hist_res = history_api.get_historical_candle_data1(
@@ -181,7 +167,6 @@ with tab1:
                     rsi_14 = float(df['rsi_14'].iloc[-1])
                     deviation = ((curr_price - sma_25) / sma_25) * 100
 
-                    # 1% Risk Position Sizing
                     risk_amt = capital * (risk_pct / 100)
                     sl_points = curr_price * (sl_percent / 100)
                     qty = max(1, int(risk_amt / sl_points))
@@ -206,10 +191,10 @@ with tab1:
                 scan_df = pd.DataFrame(scan_rows).sort_values(by="Deviation (%)", ascending=True)
                 st.dataframe(scan_df.drop(columns=["Token"]), use_container_width=True)
 
-                # 3. Auto-Execute Matches + Immediate Server-Side Stop-Loss
                 matches = scan_df[scan_df["Status"] == "BUY SIGNAL 🟢"]
                 for _, row in matches.iterrows():
                     sym = row["Symbol"]
+                    token_key = row["Token"]
                     if len(st.session_state.executed_symbols) >= int(max_trades):
                         break
                     if sym in st.session_state.executed_symbols:
@@ -224,5 +209,23 @@ with tab1:
                         st.session_state.logs.insert(0, msg)
                         st.session_state.executed_symbols.append(sym)
                     else:
-                        # Entry Market Order
                         entry_body = upstox_client.PlaceOrderRequest(
+                            quantity=qty,
+                            product=prod_code,
+                            validity="DAY",
+                            price=0.0,
+                            tag="Kotegawa_Entry",
+                            instrument_token=token_key,
+                            order_type="MARKET",
+                            transaction_type="BUY",
+                            disclosed_quantity=0,
+                            trigger_price=0.0,
+                            is_amo=False
+                        )
+                        entry_res = order_api.place_order(entry_body, api_version="2.0")
+
+                        sl_body = upstox_client.PlaceOrderRequest(
+                            quantity=qty,
+                            product=prod_code,
+                            validity="DAY",
+                            price=0.0,
