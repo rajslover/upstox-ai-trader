@@ -165,4 +165,3 @@ with t1:
         else: st.session_state.bot_running = True; st.rerun()
     if b2.button("⏹️ STOP", use_container_width=True): st.session_state.bot_running = False; st.rerun()
     if b3.button("🔄 RESET", use_container_width=True): st.session_state.exec_syms = []; st.session_state.logs = []; st.rerun()
-
