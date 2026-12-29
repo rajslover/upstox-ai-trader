@@ -5,7 +5,7 @@ import upstox_client
 from streamlit_autorefresh import st_autorefresh
 from datetime import datetime
 from urllib.parse import urlencode
-import core, scanner
+import core, scanner, optchain
 
 def render():
     today = core.today_str()
@@ -16,7 +16,7 @@ def render():
     if st.session_state.bot_running:
         st_autorefresh(interval=45000, key="ref")
     st.title("⚡ QuantX Pro — Institutional AI Algo Suite")
-    t1, t2, t3, t4, t5 = st.tabs(["🤖 Algo Engine", "📊 Portfolio & Risk", "📈 Backtester", "🔑 Token & Telegram", "📜 Audit Logs"])
+    t1, t_oc, t2, t3, t4, t5 = st.tabs(["🤖 Algo Engine", "⛓️ Option Chain", "📊 Portfolio & Risk", "📈 Backtester", "🔑 Token & Telegram", "📜 Audit Logs"])
     with t4:
         st.subheader("1. Daily Upstox Token Setup")
         akey = st.text_input("Upstox API Key", value=sv.get("key", ""), type="password")
@@ -62,12 +62,13 @@ def render():
         i_dev = c3.number_input("Index 25-MA Trigger (±%)", value=2.5, step=0.5)
         r_low = c3.number_input("Oversold RSI", value=32.0, step=1.0)
         r_high = c3.number_input("Overbought RSI", value=68.0, step=1.0)
-        r1, r2, r3, r4, r5 = st.columns(5)
+        r1, r2, r3, r4, r5, r6 = st.columns(6)
         sl_pct = r1.number_input("Base SL (%)", min_value=1.0, max_value=30.0, value=5.0, step=0.5)
         tgt_pct = r2.number_input("Target (%)", min_value=2.0, max_value=60.0, value=10.0, step=1.0)
         use_atr = r3.checkbox("Dynamic ATR SL", value=True)
-        max_tr = r4.number_input("Max Orders", min_value=1, max_value=10, value=2)
-        guard = r5.checkbox("Market Hours Guard", value=True)
+        use_pcr = r4.checkbox("OI/PCR Filter", value=True)
+        max_tr = r5.number_input("Max Orders", min_value=1, max_value=10, value=2)
+        guard = r6.checkbox("Market Guard", value=True)
         st.divider()
         b1, b2, b3, b4 = st.columns(4)
         if b1.button("START ALGO", use_container_width=True, type="primary"):
@@ -95,14 +96,35 @@ def render():
                 except Exception as te:
                     st.error(f"Live API Error: {te}")
         if st.session_state.bot_running and not st.session_state.kill_triggered:
-            st.success("QuantX Engine Active: Scanner + ATR Sizing + Bracket Orders Running")
-            cfg = {"mode": mode, "strat": strat, "cap": cap, "rsk": rsk, "lots": lots, "ptype": ptype, "s_dev": s_dev, "i_dev": i_dev, "r_low": r_low, "r_high": r_high, "sl_pct": sl_pct, "tgt_pct": tgt_pct, "use_atr": use_atr, "max_tr": max_tr, "min_sc": min_sc, "s_off": s_off, "guard": guard}
+            st.success("QuantX Engine Active: Scanner + OI/PCR Filter + Bracket Orders Running")
+            cfg = {"mode": mode, "strat": strat, "cap": cap, "rsk": rsk, "lots": lots, "ptype": ptype, "s_dev": s_dev, "i_dev": i_dev, "r_low": r_low, "r_high": r_high, "sl_pct": sl_pct, "tgt_pct": tgt_pct, "use_atr": use_atr, "use_pcr": use_pcr, "max_tr": max_tr, "min_sc": min_sc, "s_off": s_off, "guard": guard}
             try:
                 scanner.run_scan(cfg)
             except Exception as e:
                 st.error(f"Error: {e}")
         else:
             st.info("Engine standby par hai. START ALGO dabayein.")
+    with t_oc:
+        st.subheader("⛓️ Live Nifty / BankNifty Option Chain & OI Analytics")
+        oc_idx = st.selectbox("Select Index", ["NIFTY 50", "BANKNIFTY"])
+        if st.button("Refresh Option Chain") or st.session_state.tok:
+            if not st.session_state.tok:
+                st.warning("Pehle Access Token daalein.")
+            else:
+                try:
+                    oc = optchain.get_option_chain_data(st.session_state.tok, oc_idx, 8)
+                    if oc:
+                        st.caption(f"Expiry: {oc['expiry']} | Spot: {oc['spot']:.2f} | ATM Strike: {oc['atm']}")
+                        m1, m2, m3, m4 = st.columns(4)
+                        m1.metric("Live PCR (Put/Call)", f"{oc['pcr']}", "Bullish" if oc['pcr'] > 1.05 else ("Bearish" if oc['pcr'] < 0.95 else "Neutral"))
+                        m2.metric("Support (Max Put OI)", f"{oc['support']}")
+                        m3.metric("Resistance (Max Call OI)", f"{oc['resistance']}")
+                        m4.metric("Max Pain Strike", f"{oc['max_pain']}")
+                        st.dataframe(oc["df"], use_container_width=True, hide_index=True)
+                    else:
+                        st.warning("Option chain data nahi mila.")
+                except Exception as oce:
+                    st.error(f"Option Chain Error: {oce}")
     with t2:
         st.subheader("Live Upstox Account, MTM & Kill-Switch")
         max_loss = st.number_input("Daily Max Loss Kill-Switch (Rs)", min_value=500, value=3000, step=500)
@@ -134,18 +156,3 @@ def render():
         bt_sym = st.selectbox("Select Stock", list(core.STOCKS.keys()))
         if st.button("Run Backtest") and st.session_state.tok:
             try:
-                tr_l = scanner.run_backtest(core.STOCKS[bt_sym], s_dev, r_low, sl_pct, tgt_pct)
-                if tr_l:
-                    st.metric("Win Rate", f"{(sum(1 for x in tr_l if x > 0) / len(tr_l)) * 100:.1f}%", f"Net Return: {sum(tr_l):.2f}%")
-                    st.line_chart(pd.Series(np.cumsum(tr_l), name="Cumulative Return (%)"))
-                else:
-                    st.info("Is trigger par pichle 90 din mein koi signal nahi bana.")
-            except Exception as be:
-                st.error(f"Backtest Error: {be}")
-    with t5:
-        st.subheader("Complete Audit Logs")
-        if st.session_state.logs:
-            for lg in st.session_state.logs:
-                st.write(lg)
-        else:
-            st.caption("Abhi tak koi trade execute nahi hua hai.")
