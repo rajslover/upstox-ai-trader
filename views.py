@@ -1,11 +1,9 @@
 import streamlit as st
-import pandas as pd
-import numpy as np
 import upstox_client
 from streamlit_autorefresh import st_autorefresh
 from datetime import datetime
 from urllib.parse import urlencode
-import core, scanner, optchain
+import core, scanner, tabs_extra
 
 def render():
     today = core.today_str()
@@ -17,6 +15,7 @@ def render():
         st_autorefresh(interval=45000, key="ref")
     st.title("⚡ QuantX Pro — Institutional AI Algo Suite")
     t1, t_oc, t2, t3, t4, t5 = st.tabs(["🤖 Algo Engine", "⛓️ Option Chain", "📊 Portfolio & Risk", "📈 Backtester", "🔑 Token & Telegram", "📜 Audit Logs"])
+
     with t4:
         st.subheader("1. Daily Upstox Token Setup")
         akey = st.text_input("Upstox API Key", value=sv.get("key", ""), type="password")
@@ -42,6 +41,7 @@ def render():
             core.save_day(st.session_state.tok, tg_t=tg_t.strip(), tg_i=tg_i.strip())
             core.send_tg("Telegram Connected!")
             st.success("Telegram Saved!")
+
     with t1:
         if st.session_state.tok:
             st.caption(f"Token Active ({today}) | IST: {datetime.now(core.IST).strftime('%H:%M:%S')}")
@@ -104,55 +104,5 @@ def render():
                 st.error(f"Error: {e}")
         else:
             st.info("Engine standby par hai. START ALGO dabayein.")
-    with t_oc:
-        st.subheader("⛓️ Live Nifty / BankNifty Option Chain & OI Analytics")
-        oc_idx = st.selectbox("Select Index", ["NIFTY 50", "BANKNIFTY"])
-        if st.button("Refresh Option Chain") or st.session_state.tok:
-            if not st.session_state.tok:
-                st.warning("Pehle Access Token daalein.")
-            else:
-                try:
-                    oc = optchain.get_option_chain_data(st.session_state.tok, oc_idx, 8)
-                    if oc:
-                        st.caption(f"Expiry: {oc['expiry']} | Spot: {oc['spot']:.2f} | ATM Strike: {oc['atm']}")
-                        m1, m2, m3, m4 = st.columns(4)
-                        m1.metric("Live PCR (Put/Call)", f"{oc['pcr']}", "Bullish" if oc['pcr'] > 1.05 else ("Bearish" if oc['pcr'] < 0.95 else "Neutral"))
-                        m2.metric("Support (Max Put OI)", f"{oc['support']}")
-                        m3.metric("Resistance (Max Call OI)", f"{oc['resistance']}")
-                        m4.metric("Max Pain Strike", f"{oc['max_pain']}")
-                        st.dataframe(oc["df"], use_container_width=True, hide_index=True)
-                    else:
-                        st.warning("Option chain data nahi mila.")
-                except Exception as oce:
-                    st.error(f"Option Chain Error: {oce}")
-    with t2:
-        st.subheader("Live Upstox Account, MTM & Kill-Switch")
-        max_loss = st.number_input("Daily Max Loss Kill-Switch (Rs)", min_value=500, value=3000, step=500)
-        if st.session_state.tok:
-            try:
-                _, _, o_api, p_api, u_api = core.get_clients(st.session_state.tok)
-                avail = float(u_api.get_user_fund_margin("2.0").data["equity"].available_margin)
-                pos = p_api.get_short_term_positions("2.0").data
-                pnl = sum(float(p.pnl) for p in pos) if pos else 0.0
-                m1, m2, m3 = st.columns(3)
-                m1.metric("Available Margin", f"Rs.{avail:,.2f}")
-                m2.metric("Live MTM P&L", f"Rs.{pnl:,.2f}")
-                m3.metric("Open Positions", sum(1 for p in pos if p.quantity != 0) if pos else 0)
-                if pnl <= -abs(max_loss) and mode == "Live Trading (Real Money)":
-                    st.session_state.kill_triggered = True
-                    st.session_state.bot_running = False
-                    core.emergency_exit_all(o_api, p_api)
-                    st.error(f"DAILY MAX LOSS (Rs.{max_loss}) HIT! Bot locked.")
-                if st.button("PANIC EXIT ALL POSITIONS", type="primary"):
-                    c = core.emergency_exit_all(o_api, p_api)
-                    st.session_state.bot_running = False
-                    st.warning(f"Emergency Exit complete! {c} positions closed.")
-                if pos:
-                    st.dataframe([{"Symbol": p.trading_symbol, "Product": p.product, "Qty": p.quantity, "Avg": p.average_price, "LTP": p.last_price, "P&L": p.pnl} for p in pos], use_container_width=True)
-            except Exception as pe:
-                st.error(f"Portfolio Error: {pe}")
-    with t3:
-        st.subheader("90-Day Strategy Backtester")
-        bt_sym = st.selectbox("Select Stock", list(core.STOCKS.keys()))
-        if st.button("Run Backtest") and st.session_state.tok:
-            try:
+
+    tabs_extra.render_extra_tabs(t_oc, t2, t3, t5, mode, s_dev, r_low, sl_pct, tgt_pct)
