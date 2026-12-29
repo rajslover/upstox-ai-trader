@@ -5,6 +5,7 @@ from sklearn.ensemble import RandomForestClassifier
 import upstox_client
 from streamlit_autorefresh import st_autorefresh
 from datetime import datetime
+from urllib.parse import urlencode
 import pytz
 
 st.set_page_config(page_title="My AI Algo Trader", page_icon="📈", layout="centered")
@@ -29,16 +30,19 @@ with tab2:
     st.subheader("Rozana Access Token Generate Karein")
     api_key = st.text_input("Upstox API Key", type="password")
     api_secret = st.text_input("Upstox API Secret", type="password")
-    
-    if api_key:
-                from urllib.parse import urlencode
-        host = "".join(["ht", "tps://", "api.", "upstox", ".com"])
-        path = "/".join(["", "v2", "login", "authorization", "dialog"])
-        login_url = f"{host}{path}?{urlencode({'response_type': 'code', 'client_id': api_key, 'redirect_uri': 'https://127.0.0.1'})}"
 
+    if api_key:
+        domain = "".join(["ht", "tps://", "api.", "upstox", ".com"])
+        endpoint = "/".join(["", "v2", "login", "authorization", "dialog"])
+        query = urlencode({
+            "response_type": "code",
+            "client_id": api_key.strip(),
+            "redirect_uri": "https://127.0.0.1"
+        })
+        login_url = f"{domain}{endpoint}?{query}"
         st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({login_url})")
         st.caption("Login ke baad browser error dikhayega. Upar URL bar se 'code=' ke baad wala hissa copy karein.")
-    
+
     auth_code = st.text_input("URL se mila Auth Code paste karein")
     if st.button("Generate Access Token"):
         if api_key and api_secret and auth_code:
@@ -46,9 +50,9 @@ with tab2:
                 api_instance = upstox_client.LoginApi()
                 res = api_instance.token(
                     api_version="2.0",
-                    code=auth_code,
-                    client_id=api_key,
-                    client_secret=api_secret,
+                    code=auth_code.strip(),
+                    client_id=api_key.strip(),
+                    client_secret=api_secret.strip(),
                     redirect_uri="https://127.0.0.1",
                     grant_type="authorization_code"
                 )
@@ -61,11 +65,11 @@ with tab2:
 
 with tab1:
     access_token = st.text_input(
-        "Upstox Access Token", 
-        value=st.session_state.get("access_token", ""), 
+        "Upstox Access Token",
+        value=st.session_state.get("access_token", ""),
         type="password"
     )
-    
+
     col1, col2 = st.columns(2)
     with col1:
         mode = st.selectbox("Trading Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
@@ -97,18 +101,18 @@ with tab1:
 
     if st.session_state.bot_running:
         st.success("🟢 AI Bot Active Hai (Har 1 minute mein market scan ho raha hai)")
-        
+
         ist = pytz.timezone('Asia/Kolkata')
         now_time = datetime.now(ist).strftime("%H:%M:%S")
-        
+
         try:
             config = upstox_client.Configuration()
-            config.access_token = access_token
+            config.access_token = access_token.strip()
             history_api = upstox_client.HistoryApi(upstox_client.ApiClient(config))
             order_api = upstox_client.OrderApi(upstox_client.ApiClient(config))
 
             res = history_api.get_intra_day_candle_data(
-                instrument_key=instrument_key,
+                instrument_key=instrument_key.strip(),
                 interval="1minute",
                 api_version="2.0"
             )
@@ -145,7 +149,7 @@ with tab1:
                     else:
                         body = upstox_client.PlaceOrderRequest(
                             quantity=int(quantity), product="I", validity="DAY", price=0.0,
-                            tag="AI_WebApp", instrument_token=instrument_key, order_type="MARKET",
+                            tag="AI_WebApp", instrument_token=instrument_key.strip(), order_type="MARKET",
                             transaction_type=action, disclosed_quantity=0, trigger_price=0.0, is_amo=False
                         )
                         order_res = order_api.place_order(body, api_version="2.0")
