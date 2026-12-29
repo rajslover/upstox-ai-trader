@@ -1,4 +1,4 @@
-import time
+import time, gzip, json, requests
 import streamlit as st
 import pandas as pd
 import upstox_client
@@ -16,7 +16,8 @@ for k, v in [("bot_running", False), ("executed_symbols", []), ("logs", [])]:
 if st.session_state.bot_running:
     st_autorefresh(interval=60000, key="market_refresh")
 
-WATCHLIST = {
+INDICES = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank"}
+STOCKS = {
     "RELIANCE": "NSE_EQ|INE002A01018", "TCS": "NSE_EQ|INE467B01029",
     "HDFCBANK": "NSE_EQ|INE040A01034", "ICICIBANK": "NSE_EQ|INE090A01021",
     "INFY": "NSE_EQ|INE009A01021", "SBIN": "NSE_EQ|INE062A01020",
@@ -27,132 +28,136 @@ WATCHLIST = {
     "BAJFINANCE": "NSE_EQ|INE296A01024"
 }
 
-st.title("📈 Upstox AI Algo Trader")
+@st.cache_data(ttl=3600)
+def load_nse_fo():
+    u = "".join(["ht", "tps://assets.", "upstox", ".com/market-quote/instruments/exchange/NSE.json.gz"])
+    r = requests.get(u, timeout=15)
+    data = json.loads(gzip.decompress(r.content))
+    return [x for x in data if x.get("segment") == "NSE_FO" and x.get("instrument_type") in ("CE", "PE")]
+
+def get_atm_opt(idx_name, spot_price, opt_type):
+    name = "NIFTY" if "NIFTY 50" in idx_name else "BANKNIFTY"
+    step = 50 if name == "NIFTY" else 100
+    atm = round(spot_price / step) * step
+    opts = [x for x in load_nse_fo() if x.get("name") == name and x.get("strike_price") == atm and x.get("instrument_type") == opt_type]
+    opts.sort(key=lambda x: x.get("expiry", 0))
+    return opts[0] if opts else None
+
+st.title("📈 Upstox Multi-Segment Algo Trader")
 tab1, tab2, tab3 = st.tabs(["🤖 Trading Bot", "🔑 Token Setup", "📜 Trade Logs"])
 
 with tab2:
     st.subheader("Rozana Access Token Generate Karein")
     api_key = st.text_input("Upstox API Key", type="password")
     api_secret = st.text_input("Upstox API Secret", type="password")
-
     if api_key:
         domain = "".join(["ht", "tps://", "api.", "upstox", ".com"])
         endpoint = "/".join(["", "v2", "login", "authorization", "dialog"])
         q = urlencode({"response_type": "code", "client_id": api_key.strip(), "redirect_uri": "https://127.0.0.1"})
         st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({domain}{endpoint}?{q})")
-        st.caption("Login ke baad browser error dikhayega. URL bar se 'code=' ke baad wala hissa copy karein.")
-
     auth_code = st.text_input("URL se mila Auth Code paste karein")
     if st.button("Generate Access Token"):
         if api_key and api_secret and auth_code:
             try:
-                res = upstox_client.LoginApi().token(
-                    api_version="2.0", code=auth_code.strip(), client_id=api_key.strip(),
-                    client_secret=api_secret.strip(), redirect_uri="https://127.0.0.1",
-                    grant_type="authorization_code"
-                )
+                res = upstox_client.LoginApi().token("2.0", auth_code.strip(), api_key.strip(), api_secret.strip(), "https://127.0.0.1", "authorization_code")
                 st.session_state.access_token = res.access_token
                 st.success("✅ Token Generated! Ab 'Trading Bot' tab par jayein.")
             except Exception as e:
                 st.error(f"Error: {e}")
-        else:
-            st.warning("API Key, Secret aur Auth Code teeno bharein.")
 
 with tab1:
-    st.subheader("Takashi Kotegawa (25-MA Deviation) Multi-Stock Bot")
     access_token = st.text_input("Upstox Access Token", value=st.session_state.get("access_token", ""), type="password")
-
     c1, c2 = st.columns(2)
     with c1:
         mode = st.selectbox("Trading Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
-        capital = st.number_input("Total Capital (₹)", min_value=5000, value=100000, step=5000)
-        risk_pct = st.number_input("Risk Per Trade (%)", min_value=0.5, max_value=5.0, value=1.0, step=0.5)
+        capital = st.number_input("Stock Capital (₹)", min_value=5000, value=100000, step=5000)
+        risk_pct = st.number_input("Stock Risk/Trade (%)", min_value=0.5, max_value=5.0, value=1.0, step=0.5)
+        opt_lots = st.number_input("Index Option Lots", min_value=1, max_value=10, value=1)
     with c2:
-        product_type = st.selectbox("Product Type", ["Delivery (Swing - D)", "Intraday (MIS - I)"])
-        deviation_limit = st.number_input("25-MA Deviation Trigger (%)", value=-6.0, step=0.5)
-        rsi_limit = st.number_input("Max RSI (14) Trigger", value=32.0, step=1.0)
+        prod_type = st.selectbox("Stock Product", ["Delivery (Swing - D)", "Intraday (MIS - I)"])
+        stk_dev = st.number_input("Stock 25-MA Trigger (%)", value=-6.0, step=0.5)
+        idx_dev = st.number_input("Index 25-MA Trigger (±%)", value=2.5, step=0.5)
+        rsi_low = st.number_input("Oversold RSI (CE/Stock)", value=32.0, step=1.0)
 
-    c3, c4 = st.columns(2)
-    sl_percent = c3.number_input("Server-Side Stop-Loss (%)", min_value=0.5, max_value=15.0, value=2.0, step=0.5)
-    max_trades = c4.number_input("Max Auto-Orders Per Session", min_value=1, max_value=5, value=2)
+    c3, c4, c5 = st.columns(3)
+    rsi_high = c3.number_input("Overbought RSI (PE)", value=68.0, step=1.0)
+    sl_pct = c4.number_input("Server SL (%)", min_value=1.0, max_value=30.0, value=5.0, step=0.5)
+    max_tr = c5.number_input("Max Orders", min_value=1, max_value=5, value=2)
     st.divider()
 
     b1, b2 = st.columns(2)
-    if b1.button("▶️ START MULTI-STOCK BOT", use_container_width=True, type="primary"):
-        if not access_token:
-            st.error("Pehle Access Token daalein!")
-        else:
-            st.session_state.bot_running = True
-            st.rerun()
+    if b1.button("▶️ START SCANNER", use_container_width=True, type="primary"):
+        if not access_token: st.error("Pehle Access Token daalein!")
+        else: st.session_state.bot_running = True; st.rerun()
     if b2.button("⏹️ STOP BOT", use_container_width=True):
-        st.session_state.bot_running = False
-        st.rerun()
+        st.session_state.bot_running = False; st.rerun()
 
     if st.session_state.bot_running:
-        st.success("🟢 Multi-Stock Scanner Active (15 stocks scan ho rahe hain)")
+        st.success("🟢 Active: Nifty/BankNifty (CE & PE) + 15 Stocks Scan Ho Rahe Hain")
         ist = pytz.timezone('Asia/Kolkata')
-        now_time = datetime.now(ist).strftime("%H:%M:%S")
-        to_date = datetime.now(ist).strftime("%Y-%m-%d")
-        from_date = (datetime.now(ist) - timedelta(days=60)).strftime("%Y-%m-%d")
-        prod_code = "D" if "Delivery" in product_type else "I"
+        now_t = datetime.now(ist).strftime("%H:%M:%S")
+        to_d = datetime.now(ist).strftime("%Y-%m-%d")
+        from_d = (datetime.now(ist) - timedelta(days=60)).strftime("%Y-%m-%d")
+        p_code = "D" if "Delivery" in prod_type else "I"
 
         try:
-            cfg = upstox_client.Configuration()
-            cfg.access_token = access_token.strip()
+            cfg = upstox_client.Configuration(); cfg.access_token = access_token.strip()
             client = upstox_client.ApiClient(cfg)
-            hist_api = upstox_client.HistoryApi(client)
-            quote_api = upstox_client.MarketQuoteApi(client)
-            order_api = upstox_client.OrderApi(client)
+            hist_api, quote_api, order_api = upstox_client.HistoryApi(client), upstox_client.MarketQuoteApi(client), upstox_client.OrderApi(client)
 
-            scan_rows = []
-            for sym, token_key in WATCHLIST.items():
+            all_items = {**INDICES, **STOCKS}
+            rows = []
+            for sym, t_key in all_items.items():
                 try:
-                    h_res = hist_api.get_historical_candle_data1(token_key, "day", to_date, from_date, "2.0")
-                    df = pd.DataFrame(h_res.data.candles, columns=['ts', 'o', 'h', 'l', 'close', 'v', 'oi']).iloc[::-1].reset_index(drop=True)
-                    
-                    ltp_res = quote_api.ltp(symbol=token_key, api_version="2.0")
-                    curr = float(list(ltp_res.data.values())[0].last_price)
-
+                    is_idx = sym in INDICES
+                    h_res = hist_api.get_historical_candle_data1(t_key, "day", to_d, from_d, "2.0")
+                    df = pd.DataFrame(h_res.data.candles, columns=['ts','o','h','l','close','v','oi']).iloc[::-1].reset_index(drop=True)
+                    curr = float(list(quote_api.ltp(symbol=t_key, api_version="2.0").data.values())[0].last_price)
                     if len(df) >= 25 and curr > 0:
                         sma25 = float(df['close'].rolling(25).mean().iloc[-1])
-                        delta = df['close'].diff()
-                        rsi14 = float((100 - (100 / (1 + (delta.where(delta > 0, 0).rolling(14).mean() / (-delta.where(delta < 0, 0)).rolling(14).mean())))).iloc[-1])
+                        d = df['close'].diff()
+                        rsi14 = float((100 - (100 / (1 + (d.where(d > 0, 0).rolling(14).mean() / (-d.where(d < 0, 0)).rolling(14).mean())))).iloc[-1])
                         dev = ((curr - sma25) / sma25) * 100
-                        sl_pts = curr * (sl_percent / 100)
-                        qty = max(1, int((capital * (risk_pct / 100)) / sl_pts))
-                        sl_trig = round(curr - sl_pts, 1)
-                        sig = "BUY SIGNAL 🟢" if (dev <= deviation_limit and rsi14 <= rsi_limit) else "WAIT"
-                        scan_rows.append({"Symbol": sym, "Token": token_key, "LTP (₹)": round(curr, 2), "25-MA (₹)": round(sma25, 2), "Deviation (%)": round(dev, 2), "RSI (14)": round(rsi14, 1), "Qty": qty, "SL Price (₹)": sl_trig, "Status": sig})
+                        sig = "WAIT"
+                        if is_idx:
+                            if dev <= -abs(idx_dev) and rsi14 <= rsi_low: sig = "BUY CE 🟢"
+                            elif dev >= abs(idx_dev) and rsi14 >= rsi_high: sig = "BUY PE 🔴"
+                        else:
+                            if dev <= stk_dev and rsi14 <= rsi_low: sig = "BUY STK 🟢"
+                        rows.append({"Symbol": sym, "Token": t_key, "Type": "INDEX" if is_idx else "STOCK", "Spot/LTP": round(curr, 2), "25-MA": round(sma25, 2), "Dev (%)": round(dev, 2), "RSI": round(rsi14, 1), "Status": sig})
                 except Exception:
                     pass
                 time.sleep(0.1)
 
-            if scan_rows:
-                scan_df = pd.DataFrame(scan_rows).sort_values(by="Deviation (%)", ascending=True)
+            if rows:
+                scan_df = pd.DataFrame(rows).sort_values(by="Dev (%)", ascending=True)
                 st.dataframe(scan_df.drop(columns=["Token"]), use_container_width=True)
 
-                for _, row in scan_df[scan_df["Status"] == "BUY SIGNAL 🟢"].iterrows():
-                    sym, t_key = row["Symbol"], row["Token"]
-                    if len(st.session_state.executed_symbols) >= int(max_trades) or sym in st.session_state.executed_symbols:
-                        continue
-                    qty, sl_p, ltp_v = int(row["Qty"]), float(row["SL Price (₹)"]), float(row["LTP (₹)"])
-                    if mode == "Paper Trading (Safe)":
-                        st.session_state.logs.insert(0, f"[{now_time}] [PAPER] BUY {sym} ({qty} Qty) @ ₹{ltp_v} | SL @ ₹{sl_p}")
+                for _, r in scan_df[scan_df["Status"] != "WAIT"].iterrows():
+                    sym, status = r["Symbol"], r["Status"]
+                    if len(st.session_state.executed_symbols) >= int(max_tr) or sym in st.session_state.executed_symbols: continue
+                    if r["Type"] == "INDEX":
+                        o_type = "CE" if "CE" in status else "PE"
+                        opt = get_atm_opt(sym, float(r["Spot/LTP"]), o_type)
+                        if opt:
+                            o_key, o_sym = opt["instrument_key"], opt["trading_symbol"]
+                            qty = int(opt["lot_size"]) * int(opt_lots)
+                            o_ltp = float(list(quote_api.ltp(symbol=o_key, api_version="2.0").data.values())[0].last_price)
+                            sl_p = round(o_ltp * (1 - sl_pct / 100), 1)
+                            if mode == "Paper Trading (Safe)":
+                                st.session_state.logs.insert(0, f"[{now_t}] [PAPER {o_type}] BUY {o_sym} ({qty} Qty) @ ₹{o_ltp} | SL @ ₹{sl_p}")
+                            else:
+                                e = order_api.place_order(upstox_client.PlaceOrderRequest(qty, "I", "DAY", 0.0, f"Idx_{o_type}_Entry", o_key, "MARKET", "BUY", 0, 0.0, False), "2.0")
+                                s = order_api.place_order(upstox_client.PlaceOrderRequest(qty, "I", "DAY", 0.0, f"Idx_{o_type}_SL", o_key, "SL-M", "SELL", 0, sl_p, False), "2.0")
+                                st.session_state.logs.insert(0, f"[{now_t}] [LIVE {o_type}] BUY {o_sym} ({qty}) @ ₹{o_ltp} | ID: {e.data.order_id} | SL: {s.data.order_id}")
+                            st.session_state.executed_symbols.append(sym)
                     else:
-                        e_res = order_api.place_order(upstox_client.PlaceOrderRequest(qty, prod_code, "DAY", 0.0, "Kotegawa_Entry", t_key, "MARKET", "BUY", 0, 0.0, False), "2.0")
-                        s_res = order_api.place_order(upstox_client.PlaceOrderRequest(qty, prod_code, "DAY", 0.0, "Kotegawa_SL", t_key, "SL-M", "SELL", 0, sl_p, False), "2.0")
-                        st.session_state.logs.insert(0, f"[{now_time}] [LIVE] BUY {sym} ({qty}) @ ₹{ltp_v} | Entry: {e_res.data.order_id} | SL: {s_res.data.order_id}")
-                    st.session_state.executed_symbols.append(sym)
-            else:
-                st.warning("Data fetch nahi ho paya. Kripya Access Token check karein.")
-        except Exception as e:
-            st.error(f"Error: {e}")
-    else:
-        st.info("Bot ruka hua hai. Shuru karne ke liye 'START MULTI-STOCK BOT' dabayein.")
-
-with tab3:
-    st.subheader("Aaj ke Trades aur Activity")
-    for log in st.session_state.logs:
-        st.write(log)
-    if not st.session_state.logs:
-        st.caption("Abhi tak koi trade execute nahi hua hai.")
+                        ltp_v, t_key = float(r["Spot/LTP"]), r["Token"]
+                        sl_pts = ltp_v * (sl_pct / 100)
+                        qty = max(1, int((capital * (risk_pct / 100)) / sl_pts))
+                        sl_p = round(ltp_v - sl_pts, 1)
+                        if mode == "Paper Trading (Safe)":
+                            st.session_state.logs.insert(0, f"[{now_t}] [PAPER STK] BUY {sym} ({qty} Qty) @ ₹{ltp_v} | SL @ ₹{sl_p}")
+                        else:
+                            e = order_api.place_order(upstox_client.PlaceOrderRequest(qty, p_code, "DAY", 0.0, "Stk_Entry", t_key, "MARKET", "BUY", 0, 0.0, False), "2.0")
+                            s = order_api.place_order(upstox_client.PlaceOrderRequest(qty, p_code, "DAY", 0.0, "Stk_SL", t_key, "SL-M", "SELL", 0, sl_p, False), "2.0")
