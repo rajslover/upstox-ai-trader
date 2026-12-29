@@ -55,8 +55,7 @@ def get_opt(idx, spot, otype):
     return opts[0] if opts else None
 
 def run_trade(mode, api, qty, prod, tok, name, ltpv, slp, tag):
-    if mode == "Paper Trading (Safe)":
-        return f"[PAPER] BUY {name} ({qty} Qty) @ ₹{ltpv} | SL @ ₹{slp}"
+    if mode == "Paper Trading (Safe)": return f"[PAPER] BUY {name} ({qty} Qty) @ ₹{ltpv} | SL @ ₹{slp}"
     e = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", 0.0, f"{tag}_In", tok, "MARKET", "BUY", 0, 0.0, False), "2.0")
     s = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", 0.0, f"{tag}_SL", tok, "SL-M", "SELL", 0, slp, False), "2.0")
     return f"[LIVE] BUY {name} ({qty}) @ ₹{ltpv} | ID:{e.data.order_id} SL:{s.data.order_id}"
@@ -158,7 +157,6 @@ with t1:
                             msg = run_trade(mode, o_api, qty, p_code, tk, sym, ltpv, round(ltpv - slpts, 1), "Stk")
                             st.session_state.logs.insert(0, f"[{now_t}] {msg}"); st.session_state.exec_syms.append(sym)
                     except Exception as oe: st.error(f"Order Error ({sym}): {oe}")
-
                 if st.session_state.logs:
-                    st.subheader("✅ Executed Trades (Aaj ke Orders)")
+                    st.subheader("✅ Executed Trades")
                     for lg in st.session_state.logs: st.info(lg)
