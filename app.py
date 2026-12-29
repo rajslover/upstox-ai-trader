@@ -159,10 +159,10 @@ with t1:
     max_tr = c5.number_input("Max Orders", min_value=1, max_value=5, value=2)
     st.divider()
 
+    out_box = st.container()
+
     b1, b2, b3 = st.columns(3)
     if b1.button("▶️ START", use_container_width=True, type="primary"):
         if not st.session_state.tok: st.error("Pehle Access Token daalein!")
         else: st.session_state.bot_running = True; st.rerun()
     if b2.button("⏹️ STOP", use_container_width=True): st.session_state.bot_running = False; st.rerun()
-    if b3.button("🔄 RESET", use_container_width=True): st.session_state.exec_syms = []; st.session_state.logs = []; st.rerun()
-
