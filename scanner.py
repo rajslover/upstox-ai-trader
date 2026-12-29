@@ -2,7 +2,7 @@ import time
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
-import core
+import core, optchain
 
 def analyze_symbol(df, curr, is_i, strat, s_dev, i_dev, r_low, r_high, sl_pct, use_atr):
     c = df['close']
@@ -58,6 +58,13 @@ def run_scan(cfg):
             curr = float(list(q_api.ltp(symbol=tk, api_version="2.0").data.values())[0].last_price)
             if len(df) >= 26 and curr > 0:
                 res = analyze_symbol(df, curr, is_i, cfg["strat"], cfg["s_dev"], cfg["i_dev"], cfg["r_low"], cfg["r_high"], cfg["sl_pct"], cfg["use_atr"])
+                if is_i and res["Signal"] != "WAIT" and cfg.get("use_pcr"):
+                    oc = optchain.get_option_chain_data(st.session_state.tok, sym, 6)
+                    if oc:
+                        if "CE" in res["Signal"] and oc["pcr"] < 1.05:
+                            res["Signal"] = f"WAIT (PCR {oc['pcr']})"
+                        elif "PE" in res["Signal"] and oc["pcr"] > 0.95:
+                            res["Signal"] = f"WAIT (PCR {oc['pcr']})"
                 rows.append({"Symbol": sym, "Token": tk, "Type": "INDEX" if is_i else "STOCK", **res})
         except Exception:
             pass
@@ -66,7 +73,7 @@ def run_scan(cfg):
         st.error("Data nahi mila. Token Setup tab se naya token banayein.")
         return
     sdf = pd.DataFrame(rows).sort_values(by=["AI Score", "Dev%"], ascending=[False, True])
-    for _, r in sdf[(sdf["Signal"] != "WAIT") & (sdf["AI Score"] >= cfg["min_sc"])].iterrows():
+    for _, r in sdf[(~sdf["Signal"].str.startswith("WAIT")) & (sdf["AI Score"] >= cfg["min_sc"])].iterrows():
         sym, st_txt = r["Symbol"], r["Signal"]
         if len(st.session_state.exec_syms) >= int(cfg["max_tr"]) or sym in st.session_state.exec_syms:
             continue
