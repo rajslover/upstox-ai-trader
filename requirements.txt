@@ -1,7 +1,8 @@
 streamlit
-upstox-python-sdk
 pandas
 numpy
-scikit-learn
-streamlit-autorefresh
+requests
 pytz
+upstox-python-sdk
+streamlit-autorefresh
+yfinance
