@@ -10,8 +10,7 @@ import pytz
 st.set_page_config(page_title="My AI Algo Trader", page_icon="📈", layout="centered")
 
 for k, v in [("bot_running", False), ("executed_symbols", []), ("logs", [])]:
-    if k not in st.session_state:
-        st.session_state[k] = v
+    if k not in st.session_state: st.session_state[k] = v
 
 if st.session_state.bot_running:
     st_autorefresh(interval=60000, key="market_refresh")
@@ -31,17 +30,21 @@ STOCKS = {
 @st.cache_data(ttl=3600)
 def load_nse_fo():
     u = "".join(["ht", "tps://assets.", "upstox", ".com/market-quote/instruments/exchange/NSE.json.gz"])
-    r = requests.get(u, timeout=15)
-    data = json.loads(gzip.decompress(r.content))
+    data = json.loads(gzip.decompress(requests.get(u, timeout=15).content))
     return [x for x in data if x.get("segment") == "NSE_FO" and x.get("instrument_type") in ("CE", "PE")]
 
-def get_atm_opt(idx_name, spot_price, opt_type):
+def get_atm_opt(idx_name, spot, o_type):
     name = "NIFTY" if "NIFTY 50" in idx_name else "BANKNIFTY"
     step = 50 if name == "NIFTY" else 100
-    atm = round(spot_price / step) * step
-    opts = [x for x in load_nse_fo() if x.get("name") == name and x.get("strike_price") == atm and x.get("instrument_type") == opt_type]
+    atm = round(spot / step) * step
+    opts = [x for x in load_nse_fo() if x.get("name") == name and x.get("strike_price") == atm and x.get("instrument_type") == o_type]
     opts.sort(key=lambda x: x.get("expiry", 0))
     return opts[0] if opts else None
+
+def send_orders(api, qty, prod, tok, tag, sl_p):
+    e = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", 0.0, f"{tag}_In", tok, "MARKET", "BUY", 0, 0.0, False), "2.0")
+    s = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", 0.0, f"{tag}_SL", tok, "SL-M", "SELL", 0, sl_p, False), "2.0")
+    return e.data.order_id, s.data.order_id
 
 st.title("📈 Upstox Multi-Segment Algo Trader")
 tab1, tab2, tab3 = st.tabs(["🤖 Trading Bot", "🔑 Token Setup", "📜 Trade Logs"])
@@ -51,10 +54,9 @@ with tab2:
     api_key = st.text_input("Upstox API Key", type="password")
     api_secret = st.text_input("Upstox API Secret", type="password")
     if api_key:
-        domain = "".join(["ht", "tps://", "api.", "upstox", ".com"])
-        endpoint = "/".join(["", "v2", "login", "authorization", "dialog"])
+        d = "".join(["ht", "tps://", "api.", "upstox", ".com"])
         q = urlencode({"response_type": "code", "client_id": api_key.strip(), "redirect_uri": "https://127.0.0.1"})
-        st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({domain}{endpoint}?{q})")
+        st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({d}/v2/login/authorization/dialog?{q})")
     auth_code = st.text_input("URL se mila Auth Code paste karein")
     if st.button("Generate Access Token"):
         if api_key and api_secret and auth_code:
@@ -105,9 +107,8 @@ with tab1:
             client = upstox_client.ApiClient(cfg)
             hist_api, quote_api, order_api = upstox_client.HistoryApi(client), upstox_client.MarketQuoteApi(client), upstox_client.OrderApi(client)
 
-            all_items = {**INDICES, **STOCKS}
             rows = []
-            for sym, t_key in all_items.items():
+            for sym, t_key in {**INDICES, **STOCKS}.items():
                 try:
                     is_idx = sym in INDICES
                     h_res = hist_api.get_historical_candle_data1(t_key, "day", to_d, from_d, "2.0")
@@ -122,8 +123,7 @@ with tab1:
                         if is_idx:
                             if dev <= -abs(idx_dev) and rsi14 <= rsi_low: sig = "BUY CE 🟢"
                             elif dev >= abs(idx_dev) and rsi14 >= rsi_high: sig = "BUY PE 🔴"
-                        else:
-                            if dev <= stk_dev and rsi14 <= rsi_low: sig = "BUY STK 🟢"
+                        elif dev <= stk_dev and rsi14 <= rsi_low: sig = "BUY STK 🟢"
                         rows.append({"Symbol": sym, "Token": t_key, "Type": "INDEX" if is_idx else "STOCK", "Spot/LTP": round(curr, 2), "25-MA": round(sma25, 2), "Dev (%)": round(dev, 2), "RSI": round(rsi14, 1), "Status": sig})
                 except Exception:
                     pass
@@ -132,7 +132,6 @@ with tab1:
             if rows:
                 scan_df = pd.DataFrame(rows).sort_values(by="Dev (%)", ascending=True)
                 st.dataframe(scan_df.drop(columns=["Token"]), use_container_width=True)
-
                 for _, r in scan_df[scan_df["Status"] != "WAIT"].iterrows():
                     sym, status = r["Symbol"], r["Status"]
                     if len(st.session_state.executed_symbols) >= int(max_tr) or sym in st.session_state.executed_symbols: continue
@@ -140,24 +139,30 @@ with tab1:
                         o_type = "CE" if "CE" in status else "PE"
                         opt = get_atm_opt(sym, float(r["Spot/LTP"]), o_type)
                         if opt:
-                            o_key, o_sym = opt["instrument_key"], opt["trading_symbol"]
-                            qty = int(opt["lot_size"]) * int(opt_lots)
+                            o_key, o_sym, qty = opt["instrument_key"], opt["trading_symbol"], int(opt["lot_size"]) * int(opt_lots)
                             o_ltp = float(list(quote_api.ltp(symbol=o_key, api_version="2.0").data.values())[0].last_price)
                             sl_p = round(o_ltp * (1 - sl_pct / 100), 1)
                             if mode == "Paper Trading (Safe)":
-                                st.session_state.logs.insert(0, f"[{now_t}] [PAPER {o_type}] BUY {o_sym} ({qty} Qty) @ ₹{o_ltp} | SL @ ₹{sl_p}")
+                                st.session_state.logs.insert(0, f"[{now_t}] [PAPER {o_type}] BUY {o_sym} ({qty}) @ ₹{o_ltp} | SL @ ₹{sl_p}")
                             else:
-                                e = order_api.place_order(upstox_client.PlaceOrderRequest(qty, "I", "DAY", 0.0, f"Idx_{o_type}_Entry", o_key, "MARKET", "BUY", 0, 0.0, False), "2.0")
-                                s = order_api.place_order(upstox_client.PlaceOrderRequest(qty, "I", "DAY", 0.0, f"Idx_{o_type}_SL", o_key, "SL-M", "SELL", 0, sl_p, False), "2.0")
-                                st.session_state.logs.insert(0, f"[{now_t}] [LIVE {o_type}] BUY {o_sym} ({qty}) @ ₹{o_ltp} | ID: {e.data.order_id} | SL: {s.data.order_id}")
+                                eid, sid = send_orders(order_api, qty, "I", o_key, f"Idx_{o_type}", sl_p)
+                                st.session_state.logs.insert(0, f"[{now_t}] [LIVE {o_type}] BUY {o_sym} ({qty}) @ ₹{o_ltp} | ID: {eid} | SL: {sid}")
                             st.session_state.executed_symbols.append(sym)
                     else:
                         ltp_v, t_key = float(r["Spot/LTP"]), r["Token"]
                         sl_pts = ltp_v * (sl_pct / 100)
-                        qty = max(1, int((capital * (risk_pct / 100)) / sl_pts))
-                        sl_p = round(ltp_v - sl_pts, 1)
+                        qty, sl_p = max(1, int((capital * (risk_pct / 100)) / sl_pts)), round(ltp_v - sl_pts, 1)
                         if mode == "Paper Trading (Safe)":
-                            st.session_state.logs.insert(0, f"[{now_t}] [PAPER STK] BUY {sym} ({qty} Qty) @ ₹{ltp_v} | SL @ ₹{sl_p}")
+                            st.session_state.logs.insert(0, f"[{now_t}] [PAPER STK] BUY {sym} ({qty}) @ ₹{ltp_v} | SL @ ₹{sl_p}")
                         else:
-                            e = order_api.place_order(upstox_client.PlaceOrderRequest(qty, p_code, "DAY", 0.0, "Stk_Entry", t_key, "MARKET", "BUY", 0, 0.0, False), "2.0")
-                            s = order_api.place_order(upstox_client.PlaceOrderRequest(qty, p_code, "DAY", 0.0, "Stk_SL", t_key, "SL-M", "SELL", 0, sl_p, False), "2.0")
+                            eid, sid = send_orders(order_api, qty, p_code, t_key, "Stk", sl_p)
+                            st.session_state.logs.insert(0, f"[{now_t}] [LIVE STK] BUY {sym} ({qty}) @ ₹{ltp_v} | ID: {eid} | SL: {sid}")
+                        st.session_state.executed_symbols.append(sym)
+        except Exception as e:
+            st.error(f"Error: {e}")
+    else:
+        st.info("Bot ruka hua hai. Shuru karne ke liye 'START SCANNER' dabayein.")
+
+with tab3:
+    st.subheader("Aaj ke Trades aur Activity")
+    for log in st.session_state.logs: st.write(log)
