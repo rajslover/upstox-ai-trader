@@ -1,4 +1,4 @@
-import time, gzip, json, requests
+import os, time, gzip, json, requests
 import streamlit as st
 import pandas as pd
 import upstox_client
@@ -9,7 +9,35 @@ import pytz
 
 st.set_page_config(page_title="My AI Algo Trader", page_icon="📈", layout="centered")
 
-for k, v in [("bot_running", False), ("executed_symbols", []), ("logs", [])]:
+IST = pytz.timezone('Asia/Kolkata')
+TODAY_STR = datetime.now(IST).strftime("%Y-%m-%d")
+TOKEN_FILE = "daily_token.json"
+
+def load_saved_data():
+    if os.path.exists(TOKEN_FILE):
+        try:
+            with open(TOKEN_FILE, "r") as f:
+                d = json.load(f)
+                if d.get("date") != TODAY_STR:
+                    d["access_token"] = ""
+                return d
+        except Exception:
+            pass
+    return {"date": TODAY_STR, "access_token": "", "api_key": "", "api_secret": ""}
+
+def save_daily_data(token, key="", secret=""):
+    old = load_saved_data()
+    data = {
+        "date": TODAY_STR,
+        "access_token": token,
+        "api_key": key if key else old.get("api_key", ""),
+        "api_secret": secret if secret else old.get("api_secret", "")
+    }
+    with open(TOKEN_FILE, "w") as f:
+        json.dump(data, f)
+
+saved = load_saved_data()
+for k, v in [("bot_running", False), ("executed_symbols", []), ("logs", []), ("access_token", saved["access_token"])]:
     if k not in st.session_state: st.session_state[k] = v
 
 if st.session_state.bot_running:
@@ -50,25 +78,32 @@ st.title("📈 Upstox Multi-Segment Algo Trader")
 tab1, tab2, tab3 = st.tabs(["🤖 Trading Bot", "🔑 Token Setup", "📜 Trade Logs"])
 
 with tab2:
-    st.subheader("Rozana Access Token Generate Karein")
-    api_key = st.text_input("Upstox API Key", type="password")
-    api_secret = st.text_input("Upstox API Secret", type="password")
+    st.subheader("Rozana Access Token Generate Karein (One-Time/Day)")
+    api_key = st.text_input("Upstox API Key", value=saved.get("api_key", ""), type="password")
+    api_secret = st.text_input("Upstox API Secret", value=saved.get("api_secret", ""), type="password")
     if api_key:
         d = "".join(["ht", "tps://", "api.", "upstox", ".com"])
         q = urlencode({"response_type": "code", "client_id": api_key.strip(), "redirect_uri": "https://127.0.0.1"})
         st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({d}/v2/login/authorization/dialog?{q})")
     auth_code = st.text_input("URL se mila Auth Code paste karein")
-    if st.button("Generate Access Token"):
+    if st.button("Generate & Save Daily Token"):
         if api_key and api_secret and auth_code:
             try:
                 res = upstox_client.LoginApi().token("2.0", auth_code.strip(), api_key.strip(), api_secret.strip(), "https://127.0.0.1", "authorization_code")
                 st.session_state.access_token = res.access_token
-                st.success("✅ Token Generated! Ab 'Trading Bot' tab par jayein.")
+                save_daily_data(res.access_token, api_key.strip(), api_secret.strip())
+                st.success("✅ Aaj ke liye Token Save ho gaya hai! Ab dobara nahi dalna padega.")
             except Exception as e:
                 st.error(f"Error: {e}")
 
 with tab1:
-    access_token = st.text_input("Upstox Access Token", value=st.session_state.get("access_token", ""), type="password")
+    if st.session_state.access_token:
+        st.caption(f"🔑 Today's Token Active ({TODAY_STR})")
+    access_token = st.text_input("Upstox Access Token", value=st.session_state.access_token, type="password")
+    if access_token and access_token != st.session_state.access_token:
+        st.session_state.access_token = access_token
+        save_daily_data(access_token.strip())
+
     c1, c2 = st.columns(2)
     with c1:
         mode = st.selectbox("Trading Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
@@ -89,21 +124,19 @@ with tab1:
 
     b1, b2 = st.columns(2)
     if b1.button("▶️ START SCANNER", use_container_width=True, type="primary"):
-        if not access_token: st.error("Pehle Access Token daalein!")
+        if not st.session_state.access_token: st.error("Pehle Access Token daalein!")
         else: st.session_state.bot_running = True; st.rerun()
     if b2.button("⏹️ STOP BOT", use_container_width=True):
         st.session_state.bot_running = False; st.rerun()
 
     if st.session_state.bot_running:
         st.success("🟢 Active: Nifty/BankNifty (CE & PE) + 15 Stocks Scan Ho Rahe Hain")
-        ist = pytz.timezone('Asia/Kolkata')
-        now_t = datetime.now(ist).strftime("%H:%M:%S")
-        to_d = datetime.now(ist).strftime("%Y-%m-%d")
-        from_d = (datetime.now(ist) - timedelta(days=60)).strftime("%Y-%m-%d")
+        now_t = datetime.now(IST).strftime("%H:%M:%S")
+        from_d = (datetime.now(IST) - timedelta(days=60)).strftime("%Y-%m-%d")
         p_code = "D" if "Delivery" in prod_type else "I"
 
         try:
-            cfg = upstox_client.Configuration(); cfg.access_token = access_token.strip()
+            cfg = upstox_client.Configuration(); cfg.access_token = st.session_state.access_token.strip()
             client = upstox_client.ApiClient(cfg)
             hist_api, quote_api, order_api = upstox_client.HistoryApi(client), upstox_client.MarketQuoteApi(client), upstox_client.OrderApi(client)
 
@@ -111,7 +144,7 @@ with tab1:
             for sym, t_key in {**INDICES, **STOCKS}.items():
                 try:
                     is_idx = sym in INDICES
-                    h_res = hist_api.get_historical_candle_data1(t_key, "day", to_d, from_d, "2.0")
+                    h_res = hist_api.get_historical_candle_data1(t_key, "day", TODAY_STR, from_d, "2.0")
                     df = pd.DataFrame(h_res.data.candles, columns=['ts','o','h','l','close','v','oi']).iloc[::-1].reset_index(drop=True)
                     curr = float(list(quote_api.ltp(symbol=t_key, api_version="2.0").data.values())[0].last_price)
                     if len(df) >= 25 and curr > 0:
@@ -145,24 +178,3 @@ with tab1:
                             if mode == "Paper Trading (Safe)":
                                 st.session_state.logs.insert(0, f"[{now_t}] [PAPER {o_type}] BUY {o_sym} ({qty}) @ ₹{o_ltp} | SL @ ₹{sl_p}")
                             else:
-                                eid, sid = send_orders(order_api, qty, "I", o_key, f"Idx_{o_type}", sl_p)
-                                st.session_state.logs.insert(0, f"[{now_t}] [LIVE {o_type}] BUY {o_sym} ({qty}) @ ₹{o_ltp} | ID: {eid} | SL: {sid}")
-                            st.session_state.executed_symbols.append(sym)
-                    else:
-                        ltp_v, t_key = float(r["Spot/LTP"]), r["Token"]
-                        sl_pts = ltp_v * (sl_pct / 100)
-                        qty, sl_p = max(1, int((capital * (risk_pct / 100)) / sl_pts)), round(ltp_v - sl_pts, 1)
-                        if mode == "Paper Trading (Safe)":
-                            st.session_state.logs.insert(0, f"[{now_t}] [PAPER STK] BUY {sym} ({qty}) @ ₹{ltp_v} | SL @ ₹{sl_p}")
-                        else:
-                            eid, sid = send_orders(order_api, qty, p_code, t_key, "Stk", sl_p)
-                            st.session_state.logs.insert(0, f"[{now_t}] [LIVE STK] BUY {sym} ({qty}) @ ₹{ltp_v} | ID: {eid} | SL: {sid}")
-                        st.session_state.executed_symbols.append(sym)
-        except Exception as e:
-            st.error(f"Error: {e}")
-    else:
-        st.info("Bot ruka hua hai. Shuru karne ke liye 'START SCANNER' dabayein.")
-
-with tab3:
-    st.subheader("Aaj ke Trades aur Activity")
-    for log in st.session_state.logs: st.write(log)
