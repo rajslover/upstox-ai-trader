@@ -50,26 +50,15 @@ def get_opt(idx, spot, otype):
     nm = "NIFTY" if "NIFTY 50" in idx else "BANKNIFTY"
     stp = 50 if nm == "NIFTY" else 100
     atm = round(spot / stp) * stp
-    now_ms = int(time.time() * 1000)
-    opts = [
-        x for x in load_fo()
-        if (x.get("name") == nm or x.get("underlying_symbol") == nm)
-        and float(x.get("strike_price", 0)) == float(atm)
-        and x.get("instrument_type") == otype
-        and int(x.get("expiry", 0)) >= now_ms
-    ]
+    opts = [x for x in load_fo() if (x.get("name") == nm or x.get("underlying_symbol") == nm) and float(x.get("strike_price", 0)) == float(atm) and x.get("instrument_type") == otype]
     opts.sort(key=lambda x: x.get("expiry", 0))
     return opts[0] if opts else None
 
 def run_trade(mode, api, qty, prod, tok, name, ltpv, slp, tag):
-    if mode == "Paper Trading (Safe)":
-        return f"[PAPER] BUY {name} ({qty} Qty) @ ₹{ltpv} | SL @ ₹{slp}"
-    buy_lim = round(ltpv * 1.005, 1)
-    sl_trig = round(slp, 1)
-    sl_lim = round(slp * 0.99, 1)
-    e = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", buy_lim, f"{tag}_In", tok, "LIMIT", "BUY", 0, 0.0, False), "2.0")
-    s = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", sl_lim, f"{tag}_SL", tok, "SL", "SELL", 0, sl_trig, False), "2.0")
-    return f"[LIVE] BUY {name} ({qty}) @ ₹{buy_lim} | ID:{e.data.order_id} SL:{s.data.order_id}"
+    if mode == "Paper Trading (Safe)": return f"[PAPER] BUY {name} ({qty} Qty) @ ₹{ltpv} | SL @ ₹{slp}"
+    e = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", 0.0, f"{tag}_In", tok, "MARKET", "BUY", 0, 0.0, False), "2.0")
+    s = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", 0.0, f"{tag}_SL", tok, "SL-M", "SELL", 0, slp, False), "2.0")
+    return f"[LIVE] BUY {name} ({qty}) @ ₹{ltpv} | ID:{e.data.order_id} SL:{s.data.order_id}"
 
 def execute_scan(mode, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high, sl_pct, max_tr):
     now_t, from_d = datetime.now(IST).strftime("%H:%M:%S"), (datetime.now(IST) - timedelta(days=60)).strftime("%Y-%m-%d")
@@ -95,9 +84,7 @@ def execute_scan(mode, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high, sl_pc
                 rows.append({"Symbol": sym, "Token": tk, "Type": "INDEX" if is_i else "STOCK", "Spot/LTP": round(curr, 2), "25-MA": round(sma, 2), "Dev (%)": round(dev, 2), "RSI": round(rsi, 1), "Status": sig})
         except Exception: pass
         time.sleep(0.08)
-    if not rows:
-        st.error("Data nahi aaya. Token Setup tab se naya token generate karein.")
-        return
+    if not rows: return
     sdf = pd.DataFrame(rows).sort_values(by="Dev (%)", ascending=True)
     for _, r in sdf[sdf["Status"] != "WAIT"].iterrows():
         sym, st_txt = r["Symbol"], r["Status"]
@@ -173,3 +160,10 @@ with t1:
     if b3.button("🔄 RESET", use_container_width=True): st.session_state.exec_syms = []; st.session_state.logs = []; st.rerun()
 
     if st.session_state.bot_running:
+        st.success("🟢 Active: Nifty/BankNifty (CE & PE) + 15 Stocks Scan Ho Rahe Hain")
+        try: execute_scan(mode, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high, sl_pct, max_tr)
+        except Exception as e: st.error(f"Error: {e}")
+    else: st.info("Bot ruka hua hai. Shuru karne ke liye 'START' dabayein.")
+
+with t3:
+    st.subheader("Aaj ke Trades aur Activity")
