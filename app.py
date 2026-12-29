@@ -141,24 +141,19 @@ with t1:
     if st.session_state.tok: st.caption(f"🔑 Today's Token Active ({TODAY})")
     tok_in = st.text_input("Upstox Access Token", value=st.session_state.tok, type="password")
     if tok_in and tok_in != st.session_state.tok: st.session_state.tok = tok_in; save_day(tok_in.strip())
-
     c1, c2 = st.columns(2)
     mode = c1.selectbox("Trading Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
     cap = c1.number_input("Stock Capital (₹)", min_value=5000, value=100000, step=5000)
     rsk = c1.number_input("Stock Risk/Trade (%)", min_value=0.5, max_value=5.0, value=1.0, step=0.5)
     lots = c1.number_input("Index Option Lots", min_value=1, max_value=10, value=1)
-
     ptype = c2.selectbox("Stock Product", ["Delivery (Swing - D)", "Intraday (MIS - I)"])
     s_dev = c2.number_input("Stock 25-MA Trigger (%)", value=-6.0, step=0.5)
     i_dev = c2.number_input("Index 25-MA Trigger (±%)", value=2.5, step=0.5)
     r_low = c2.number_input("Oversold RSI (CE/Stock)", value=32.0, step=1.0)
-
     c3, c4, c5 = st.columns(3)
     r_high = c3.number_input("Overbought RSI (PE)", value=68.0, step=1.0)
     sl_pct = c4.number_input("Server SL (%)", min_value=1.0, max_value=30.0, value=5.0, step=0.5)
     max_tr = c5.number_input("Max Orders", min_value=1, max_value=5, value=2)
-    st.divider()
-
     b1, b2, b3 = st.columns(3)
     if b1.button("▶️ START", use_container_width=True, type="primary"):
         if not st.session_state.tok: st.error("Pehle Access Token daalein!")
