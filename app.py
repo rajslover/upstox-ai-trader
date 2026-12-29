@@ -113,6 +113,11 @@ def execute_scan(mode, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high, sl_pc
 st.title("📈 Upstox Multi-Segment Algo Trader")
 t1, t2, t3 = st.tabs(["🤖 Trading Bot", "🔑 Token Setup", "📜 Trade Logs"])
 
+with t3:
+    st.subheader("Aaj ke Trades aur Activity")
+    for lg in st.session_state.logs: st.write(lg)
+    if not st.session_state.logs: st.caption("Abhi tak koi trade execute nahi hua hai.")
+
 with t2:
     st.subheader("Daily One-Time Token Setup")
     akey = st.text_input("Upstox API Key", value=sv.get("key", ""), type="password")
@@ -162,8 +167,3 @@ with t1:
     if st.session_state.bot_running:
         st.success("🟢 Active: Nifty/BankNifty (CE & PE) + 15 Stocks Scan Ho Rahe Hain")
         try: execute_scan(mode, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high, sl_pct, max_tr)
-        except Exception as e: st.error(f"Error: {e}")
-    else: st.info("Bot ruka hua hai. Shuru karne ke liye 'START' dabayein.")
-
-with tab3:
-    st.subheader("Aaj ke Trades aur Activity")
