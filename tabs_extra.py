@@ -5,16 +5,20 @@ import core, scanner, optchain
 
 def render_extra_tabs(t_oc, t2, t3, t5, mode, s_dev, r_low, sl_pct, tgt_pct):
     with t_oc:
-        st.subheader("⛓️ Live Nifty / BankNifty Option Chain & OI Analytics")
-        oc_idx = st.selectbox("Select Index", ["NIFTY 50", "BANKNIFTY"])
+        st.subheader("⛓️ Live Option Chain (All Indices & F&O Stocks)")
+        try:
+            fo_syms = optchain.get_fo_underlyings()
+        except Exception:
+            fo_syms = ["NIFTY", "BANKNIFTY"]
+        oc_sym = st.selectbox("Select Index or F&O Stock (Type to Search)", fo_syms)
         if st.button("Refresh Option Chain") or st.session_state.tok:
             if not st.session_state.tok:
                 st.warning("Pehle Access Token daalein.")
             else:
                 try:
-                    oc = optchain.get_option_chain_data(st.session_state.tok, oc_idx, 8)
+                    oc = optchain.get_option_chain_data(st.session_state.tok, oc_sym, 8)
                     if oc:
-                        st.caption(f"Expiry: {oc['expiry']} | Spot: {oc['spot']:.2f} | ATM: {oc['atm']}")
+                        st.caption(f"Symbol: {oc_sym} | Expiry: {oc['expiry']} | Spot: {oc['spot']:.2f} | ATM: {oc['atm']}")
                         m1, m2, m3, m4 = st.columns(4)
                         m1.metric("Live PCR", f"{oc['pcr']}", "Bullish" if oc['pcr'] > 1.05 else ("Bearish" if oc['pcr'] < 0.95 else "Neutral"))
                         m2.metric("Support (Put OI)", f"{oc['support']}")
