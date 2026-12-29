@@ -59,7 +59,9 @@ def run_scan(cfg):
             if len(df) >= 26 and curr > 0:
                 res = analyze_symbol(df, curr, is_i, cfg["strat"], cfg["s_dev"], cfg["i_dev"], cfg["r_low"], cfg["r_high"], cfg["sl_pct"], cfg["use_atr"])
                 if is_i and res["Signal"] != "WAIT" and cfg.get("use_pcr"):
-                    oc = optchain.get_option_chain_data(st.session_state.tok, sym, 6)
+                                        oc_key = "NIFTY" if "NIFTY 50" in sym else "BANKNIFTY"
+                    oc = optchain.get_option_chain_data(st.session_state.tok, oc_key, 6)
+
                     if oc:
                         if "CE" in res["Signal"] and oc["pcr"] < 1.05:
                             res["Signal"] = f"WAIT (PCR {oc['pcr']})"
