@@ -1,4 +1,4 @@
-import os, time, gzip, json, requests
+import time
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -6,190 +6,160 @@ import upstox_client
 from streamlit_autorefresh import st_autorefresh
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
-import pytz
+import engine as eng
 
 st.set_page_config(page_title="QuantX Pro AI Algo Suite", page_icon="⚡", layout="wide")
-IST = pytz.timezone('Asia/Kolkata')
-TODAY = datetime.now(IST).strftime("%Y-%m-%d")
-T_FILE = "daily_token.json"
+TODAY = eng.today_str()
+sv = eng.get_saved()
 
-def get_saved():
-    if os.path.exists(T_FILE):
-        try:
-            d = json.load(open(T_FILE))
-            if d.get("date") != TODAY: d["token"] = ""
-            return d
-        except Exception: pass
-    return {"date": TODAY, "token": "", "key": "", "sec": "", "tg_tok": "", "tg_id": ""}
-
-def save_day(tok, k="", s="", tg_t="", tg_i=""):
-    old = get_saved()
-    json.dump({
-        "date": TODAY, "token": tok,
-        "key": k or old.get("key", ""), "sec": s or old.get("sec", ""),
-        "tg_tok": tg_t if tg_t != "" else old.get("tg_tok", ""),
-        "tg_id": tg_i if tg_i != "" else old.get("tg_id", "")
-    }, open(T_FILE, "w"))
-
-sv = get_saved()
 for k, v in [("bot_running", False), ("exec_syms", []), ("logs", []), ("tok", sv["token"]), ("kill_triggered", False)]:
     if k not in st.session_state: st.session_state[k] = v
 
 if st.session_state.bot_running: st_autorefresh(interval=45000, key="ref")
 
-INDICES = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank"}
-STOCKS = {
-    "RELIANCE": "NSE_EQ|INE002A01018", "TCS": "NSE_EQ|INE467B01029", "HDFCBANK": "NSE_EQ|INE040A01034",
-    "ICICIBANK": "NSE_EQ|INE090A01021", "INFY": "NSE_EQ|INE009A01021", "SBIN": "NSE_EQ|INE062A01020",
-    "BHARTIARTL": "NSE_EQ|INE397D01024", "ITC": "NSE_EQ|INE154A01025", "LT": "NSE_EQ|INE018A01030",
-    "AXISBANK": "NSE_EQ|INE238A01034", "TATAMOTORS": "NSE_EQ|INE155A01022", "TATASTEEL": "NSE_EQ|INE081A01020",
-    "SUNPHARMA": "NSE_EQ|INE044A01036", "MARUTI": "NSE_EQ|INE585B01010", "BAJFINANCE": "NSE_EQ|INE296A01024"
-}
-
-def send_tg(msg):
-    d = get_saved()
-    if d.get("tg_tok") and d.get("tg_id"):
-        try:
-            u = f"https://telegram.org{d['tg_tok']}/sendMessage"
-            requests.post(u, json={"chat_id": d["tg_id"], "text": f"QuantX Algo:\n{msg}"}, timeout=5)
-        except Exception: pass
-
-def get_clients():
-    cfg = upstox_client.Configuration()
-    cfg.access_token = st.session_state.tok.strip()
-    cl = upstox_client.ApiClient(cfg)
-    return (
-        upstox_client.HistoryApi(cl),
-        upstox_client.MarketQuoteApi(cl),
-        upstox_client.OrderApi(cl),
-        upstox_client.PortfolioApi(cl),
-        upstox_client.UserApi(cl)
-    )
-
 @st.cache_data(ttl=3600)
-def load_fo():
-    u = "".join(["ht", "tps://assets.", "upstox", ".com/market-quote/instruments/exchange/NSE.json.gz"])
-    data = json.loads(gzip.decompress(requests.get(u, timeout=20).content))
-    return [x for x in data if x.get("segment") == "NSE_FO" and x.get("instrument_type") in ("CE", "PE")]
+def cached_fo():
+    return eng.fetch_fo_list()
 
-def get_opt(idx, spot, otype, offset=0):
-    nm = "NIFTY" if "NIFTY 50" in idx else "BANKNIFTY"
-    stp = 50 if nm == "NIFTY" else 100
-    atm = (round(spot / stp) * stp) + (offset * stp)
-    now_ms = int(time.time() * 1000)
-    opts = [
-        x for x in load_fo()
-        if (x.get("name") == nm or x.get("underlying_symbol") == nm)
-        and float(x.get("strike_price", 0)) == float(atm)
-        and x.get("instrument_type") == otype
-        and int(x.get("expiry", 0)) >= now_ms
-    ]
-    opts.sort(key=lambda x: x.get("expiry", 0))
-    return opts[0] if opts else None
-
-def compute_quant_metrics(df, curr):
-    c = df['close']
-    sma25 = float(c.rolling(25).mean().iloc[-1])
-    ema9 = float(c.ewm(span=9, adjust=False).mean().iloc[-1])
-    ema21 = float(c.ewm(span=21, adjust=False).mean().iloc[-1])
-    std20 = float(c.rolling(20).std().iloc[-1])
-    bb_up = float(c.rolling(20).mean().iloc[-1] + (2 * std20))
-    d = c.diff()
-    rsi = float((100 - (100 / (1 + (d.where(d > 0, 0).rolling(14).mean() / (-d.where(d < 0, 0)).rolling(14).mean())))).iloc[-1])
-    tr = pd.concat([df['h'] - df['l'], (df['h'] - c.shift()).abs(), (df['l'] - c.shift()).abs()], axis=1).max(axis=1)
-    atr = float(tr.rolling(14).mean().iloc[-1])
-    v_avg = float(df['v'].rolling(10).mean().iloc[-1])
-    vol_sp = round(float(df['v'].iloc[-1]) / v_avg, 2) if v_avg > 0 else 1.0
-    dev = ((curr - sma25) / sma25) * 100
-    return {"sma25": sma25, "ema9": ema9, "ema21": ema21, "bb_up": bb_up, "rsi": rsi, "atr": atr, "vol_sp": vol_sp, "dev": dev}
-
-def place_bracket(mode, api, qty, prod, tok, name, ltpv, sl_pct, tgt_pct, tag):
-    slp = round(ltpv * (1 - sl_pct / 100), 1)
-    tgtp = round(ltpv * (1 + tgt_pct / 100), 1)
-    if mode == "Paper Trading (Safe)":
-        m = f"[PAPER] BUY {name} ({qty}) @ ₹{ltpv} | SL: ₹{slp} | TGT: ₹{tgtp}"
-        send_tg(m)
-        return m
-    buy_lim = round(ltpv * 1.005, 1)
-    sl_lim = round(slp * 0.99, 1)
-    e = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", buy_lim, f"{tag}_In", tok, "LIMIT", "BUY", 0, 0.0, False), "2.0")
-    s = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", sl_lim, f"{tag}_SL", tok, "SL", "SELL", 0, slp, False), "2.0")
-    t = api.place_order(upstox_client.PlaceOrderRequest(qty, prod, "DAY", tgtp, f"{tag}_TGT", tok, "LIMIT", "SELL", 0, 0.0, False), "2.0")
-    m = f"[LIVE] BUY {name} ({qty}) @ ₹{buy_lim} | ID:{e.data.order_id} | SL:{s.data.order_id} | TGT:{t.data.order_id}"
-    send_tg(m)
-    return m
-
-def emergency_exit_all(o_api, p_api):
-    try: o_api.cancel_multi_order("2.0")
-    except Exception: pass
-    cnt = 0
-    try:
-        pos = p_api.get_short_term_positions("2.0").data
-        for p in pos:
-            if p.quantity != 0:
-                side = "SELL" if p.quantity > 0 else "BUY"
-                qty = abs(int(p.quantity))
-                lim = round(float(p.last_price) * (0.99 if side == "SELL" else 1.01), 1)
-                o_api.place_order(upstox_client.PlaceOrderRequest(qty, p.product, "DAY", lim, "PanicExit", p.instrument_token, "LIMIT", side, 0, 0.0, False), "2.0")
-                cnt += 1
-    except Exception as e: st.error(f"Panic Exit Error: {e}")
-    send_tg(f"EMERGENCY EXIT: {cnt} positions closed.")
-    return cnt
-
-def run_backtest(tk, s_dev, r_low, sl_pct, tgt_pct):
-    h_api, _, _, _, _ = get_clients()
-    from_d = (datetime.now(IST) - timedelta(days=90)).strftime("%Y-%m-%d")
-    df = pd.DataFrame(h_api.get_historical_candle_data1(tk, "day", TODAY, from_d, "2.0").data.candles, columns=['ts','o','h','l','close','v','oi']).iloc[::-1].reset_index(drop=True)
-    df['sma25'] = df['close'].rolling(25).mean()
-    d = df['close'].diff()
-    df['rsi'] = 100 - (100 / (1 + (d.where(d > 0, 0).rolling(14).mean() / (-d.where(d < 0, 0)).rolling(14).mean())))
-    trades = []
-    for i in range(25, len(df) - 1):
-        dev = ((df['close'].iloc[i] - df['sma25'].iloc[i]) / df['sma25'].iloc[i]) * 100
-        if dev <= s_dev and df['rsi'].iloc[i] <= r_low:
-            entry = df['close'].iloc[i]
-            nxt_h, nxt_l, nxt_c = df['h'].iloc[i+1], df['l'].iloc[i+1], df['close'].iloc[i+1]
-            if nxt_l <= entry * (1 - sl_pct/100): trades.append(-sl_pct)
-            elif nxt_h >= entry * (1 + tgt_pct/100): trades.append(tgt_pct)
-            else: trades.append(((nxt_c - entry) / entry) * 100)
-    return trades
-
-def execute_scan(mode, strat, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high, sl_pct, tgt_pct, use_atr_sl, max_tr, min_score, strike_off, mkt_guard):
-    now_dt = datetime.now(IST)
+def run_scanner(mode, strat, cap, rsk, lots, ptype, s_dev, i_dev, r_low, r_high, sl_pct, tgt_pct, use_atr, max_tr, min_sc, s_off, guard):
+    now_dt = datetime.now(eng.IST)
     now_t = now_dt.strftime("%H:%M:%S")
     from_d = (now_dt - timedelta(days=65)).strftime("%Y-%m-%d")
     p_code = "D" if "Delivery" in ptype else "I"
-    h_api, q_api, o_api, p_api, _ = get_clients()
+    h_api, q_api, o_api, p_api, _ = eng.get_clients(st.session_state.tok)
 
-    if mkt_guard and mode == "Live Trading (Real Money)":
+    if guard and mode == "Live Trading (Real Money)":
         if now_dt.hour == 15 and now_dt.minute >= 15:
-            c = emergency_exit_all(o_api, p_api)
+            c = eng.emergency_exit_all(o_api, p_api)
             st.warning(f"3:15 PM Auto Square-Off! {c} positions closed.")
             st.session_state.bot_running = False
             return
         if now_dt.hour < 9 or (now_dt.hour == 9 and now_dt.minute < 16) or (now_dt.hour == 15 and now_dt.minute >= 15) or now_dt.hour > 15:
-            st.info(f"Market Hours Guard ({now_t} IST): Live orders 9:16 AM - 3:14 PM ke beech hi lagenge.")
+            st.info(f"Market Guard ({now_t} IST): Live orders 9:16 AM - 3:14 PM ke beech hi lagenge.")
             return
 
     rows = []
-    for sym, tk in {**INDICES, **STOCKS}.items():
+    for sym, tk in {**eng.INDICES, **eng.STOCKS}.items():
         try:
-            is_i = sym in INDICES
+            is_i = sym in eng.INDICES
             df = pd.DataFrame(h_api.get_historical_candle_data1(tk, "day", TODAY, from_d, "2.0").data.candles, columns=['ts','o','h','l','close','v','oi']).iloc[::-1].reset_index(drop=True)
             curr = float(list(q_api.ltp(symbol=tk, api_version="2.0").data.values())[0].last_price)
             if len(df) >= 26 and curr > 0:
-                m = compute_quant_metrics(df, curr)
-                score, sig = 0, "WAIT"
+                m = eng.compute_metrics(df, curr)
+                sc, sig = 0, "WAIT"
                 if strat in ("Hybrid AI (Best)", "Mean Reversion (25-MA + RSI)"):
                     if is_i:
                         if m["dev"] <= -abs(i_dev) and m["rsi"] <= r_low:
-                            sig, score = "BUY CE 🟢", min(100, int(55 + abs(m["dev"])*8 + (r_low - m["rsi"])*1.5))
+                            sig, sc = "BUY CE", min(100, int(55 + abs(m["dev"])*8 + (r_low - m["rsi"])*1.5))
                         elif m["dev"] >= abs(i_dev) and m["rsi"] >= r_high:
-                            sig, score = "BUY PE 🔴", min(100, int(55 + abs(m["dev"])*8 + (m["rsi"] - r_high)*1.5))
+                            sig, sc = "BUY PE", min(100, int(55 + abs(m["dev"])*8 + (m["rsi"] - r_high)*1.5))
                     elif m["dev"] <= s_dev and m["rsi"] <= r_low:
-                        sig, score = "BUY STK 🟢", min(100, int(55 + abs(m["dev"])*5 + (r_low - m["rsi"])*1.5))
+                        sig, sc = "BUY STK", min(100, int(55 + abs(m["dev"])*5 + (r_low - m["rsi"])*1.5))
                 if sig == "WAIT" and strat in ("Hybrid AI (Best)", "Momentum Breakout (EMA + BB)"):
                     if not is_i and curr > m["ema9"] > m["ema21"] and curr >= m["bb_up"] and m["vol_sp"] >= 1.2:
-                        sig, score = "BUY STK 🚀", min(100, int(60 + m["vol_sp"]*12))
+                        sig, sc = "BUY BRK", min(100, int(60 + m["vol_sp"]*12))
                     elif is_i and curr > m["ema9"] > m["ema21"] and m["rsi"] > 58:
-                        sig, score = "BUY CE 🚀", 70
+                        sig, sc = "BUY CE", 70
+                eff_sl = max(1.0, min(25.0, round((m["atr"] / curr) * 100 * 1.5, 1) if use_atr else sl_pct))
+                rows.append({"Symbol": sym, "Token": tk, "Type": "INDEX" if is_i else "STOCK", "LTP": round(curr, 2), "25-MA": round(m["sma25"], 2), "Dev%": round(m["dev"], 2), "RSI": round(m["rsi"], 1), "ATR": round(m["atr"], 1), "Vol": f"{m['vol_sp']}x", "SL%": eff_sl, "AI Score": sc, "Signal": sig})
+        except Exception: pass
+        time.sleep(0.06)
+
+    if not rows:
+        st.error("Data nahi mila. Token Setup tab se naya token generate karein.")
+        return
+
+    sdf = pd.DataFrame(rows).sort_values(by=["AI Score", "Dev%"], ascending=[False, True])
+    for _, r in sdf[(sdf["Signal"] != "WAIT") & (sdf["AI Score"] >= min_sc)].iterrows():
+        sym, st_txt = r["Symbol"], r["Signal"]
+        if len(st.session_state.exec_syms) >= int(max_tr) or sym in st.session_state.exec_syms: continue
+        try:
+            eff_sl = float(r["SL%"])
+            if r["Type"] == "INDEX":
+                opt = eng.get_opt(cached_fo(), sym, float(r["LTP"]), "CE" if "CE" in st_txt else "PE", s_off)
+                if opt:
+                    ok, osym, qty = opt["instrument_key"], opt["trading_symbol"], int(opt["lot_size"]) * int(lots)
+                    oltp = float(list(q_api.ltp(symbol=ok, api_version="2.0").data.values())[0].last_price)
+                    msg = eng.place_bracket(mode, o_api, qty, "I", ok, osym, oltp, eff_sl, tgt_pct, "IdxOpt")
+                    st.session_state.logs.insert(0, f"[{now_t}] {msg}"); st.session_state.exec_syms.append(sym)
+            else:
+                ltpv, tk = float(r["LTP"]), r["Token"]
+                qty = max(1, int((cap * (rsk / 100)) / (ltpv * (eff_sl / 100))))
+                msg = eng.place_bracket(mode, o_api, qty, p_code, tk, sym, ltpv, eff_sl, tgt_pct, "Stk")
+                st.session_state.logs.insert(0, f"[{now_t}] {msg}"); st.session_state.exec_syms.append(sym)
+        except Exception as oe: st.error(f"Order Error ({sym}): {oe}")
+
+    if st.session_state.logs:
+        st.subheader("Executed Bracket Orders")
+        for lg in st.session_state.logs[:5]: st.info(lg)
+    st.dataframe(sdf.drop(columns=["Token"]), use_container_width=True)
+
+st.title("⚡ QuantX Pro — Institutional AI Algo Suite")
+t1, t2, t3, t4, t5 = st.tabs(["🤖 Algo Engine", "📊 Portfolio & Risk", "📈 Backtester", "🔑 Token & Telegram", "📜 Audit Logs"])
+
+with t4:
+    st.subheader("1. Daily Upstox Token Setup")
+    akey = st.text_input("Upstox API Key", value=sv.get("key", ""), type="password")
+    asec = st.text_input("Upstox API Secret", value=sv.get("sec", ""), type="password")
+    if akey:
+        d = "".join(["ht", "tps://", "api.", "upstox", ".com"])
+        q = urlencode({"response_type": "code", "client_id": akey.strip(), "redirect_uri": "https://127.0.0.1"})
+        st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({d}/v2/login/authorization/dialog?{q})")
+    acode = st.text_input("Auth Code paste karein")
+    if st.button("Generate & Save Daily Token"):
+        if akey and asec and acode:
+            try:
+                res = upstox_client.LoginApi().token(api_version="2.0", code=acode.strip(), client_id=akey.strip(), client_secret=asec.strip(), redirect_uri="https://127.0.0.1", grant_type="authorization_code")
+                st.session_state.tok = res.access_token; eng.save_day(res.access_token, akey.strip(), asec.strip())
+                st.success("Token Aaj Ke Liye Save Ho Gaya!")
+            except Exception as e: st.error(f"Error: {e}")
+
+    st.divider()
+    st.subheader("2. Telegram Alerts (Optional)")
+    tg_t = st.text_input("Telegram Bot Token", value=sv.get("tg_tok", ""), type="password")
+    tg_i = st.text_input("Telegram Chat ID", value=sv.get("tg_id", ""))
+    if st.button("Save Telegram"):
+        eng.save_day(st.session_state.tok, tg_t=tg_t.strip(), tg_i=tg_i.strip())
+        eng.send_tg("Telegram Connected!")
+        st.success("Telegram Saved!")
+
+with t1:
+    if st.session_state.tok: st.caption(f"Token Active ({TODAY}) | IST: {datetime.now(eng.IST).strftime('%H:%M:%S')}")
+    tok_in = st.text_input("Upstox Access Token", value=st.session_state.tok, type="password")
+    if tok_in and tok_in != st.session_state.tok: st.session_state.tok = tok_in; eng.save_day(tok_in.strip())
+
+    c1, c2, c3 = st.columns(3)
+    mode = c1.selectbox("Trading Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
+    strat = c1.selectbox("AI Strategy", ["Hybrid AI (Best)", "Mean Reversion (25-MA + RSI)", "Momentum Breakout (EMA + BB)"])
+    cap = c1.number_input("Stock Capital (Rs)", min_value=5000, value=100000, step=5000)
+    rsk = c1.number_input("Risk/Trade (%)", min_value=0.5, max_value=5.0, value=1.0, step=0.5)
+
+    ptype = c2.selectbox("Stock Product", ["Delivery (Swing - D)", "Intraday (MIS - I)"])
+    lots = c2.number_input("Option Lots", min_value=1, max_value=20, value=1)
+    s_off = c2.selectbox("Option Strike", [0, -1, 1], format_func=lambda x: "ATM (0)" if x==0 else ("ITM (-1)" if x==-1 else "OTM (+1)"))
+    min_sc = c2.slider("Min AI Score", 50, 95, 65)
+
+    s_dev = c3.number_input("Stock 25-MA Trigger (%)", value=-6.0, step=0.5)
+    i_dev = c3.number_input("Index 25-MA Trigger (±%)", value=2.5, step=0.5)
+    r_low = c3.number_input("Oversold RSI", value=32.0, step=1.0)
+    r_high = c3.number_input("Overbought RSI", value=68.0, step=1.0)
+
+    r1, r2, r3, r4, r5 = st.columns(5)
+    sl_pct = r1.number_input("Base SL (%)", min_value=1.0, max_value=30.0, value=5.0, step=0.5)
+    tgt_pct = r2.number_input("Target (%)", min_value=2.0, max_value=60.0, value=10.0, step=1.0)
+    use_atr = r3.checkbox("Dynamic ATR SL", value=True)
+    max_tr = r4.number_input("Max Orders", min_value=1, max_value=10, value=2)
+    guard = r5.checkbox("Market Hours Guard", value=True)
+    st.divider()
+
+    b1, b2, b3, b4 = st.columns(4)
+    if b1.button("START ALGO", use_container_width=True, type="primary"):
+        if not st.session_state.tok: st.error("Pehle Token daalein!")
+        else: st.session_state.bot_running = True; st.session_state.kill_triggered = False; st.rerun()
+    if b2.button("STOP", use_container_width=True): st.session_state.bot_running = False; st.rerun()
+    if b3.button("RESET", use_container_width=True): st.session_state.exec_syms = []; st.session_state.logs = []; st.rerun()
+    if b4.button("TEST 1 QTY LIVE", use_container_width=True):
+        if not st.session_state.tok: st.error("Token missing!")
+        else:
+            try:
+                _, q_api, o_api, _, _ = eng.get_clients(st.session_state.tok)
