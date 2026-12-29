@@ -1,5 +1,5 @@
 import streamlit as st
-import engine as eng
+import views
 
 st.set_page_config(page_title="QuantX Pro AI Algo Suite", page_icon="⚡", layout="wide")
-eng.render_app()
+views.render()
