@@ -104,25 +104,28 @@ with tab1:
             quote_api = upstox_client.MarketQuoteApi(client)
             order_api = upstox_client.OrderApi(client)
 
-            ltp_res = quote_api.ltp(symbol=",".join(WATCHLIST.values()), api_version="2.0")
-            ltp_map = {item.instrument_token: float(item.last_price) for item in ltp_res.data.values()}
-
             scan_rows = []
             for sym, token_key in WATCHLIST.items():
-                h_res = hist_api.get_historical_candle_data1(token_key, "day", to_date, from_date, "2.0")
-                df = pd.DataFrame(h_res.data.candles, columns=['ts', 'o', 'h', 'l', 'close', 'v', 'oi']).iloc[::-1].reset_index(drop=True)
-                curr = ltp_map.get(token_key)
-                if len(df) >= 25 and curr:
-                    sma25 = float(df['close'].rolling(25).mean().iloc[-1])
-                    delta = df['close'].diff()
-                    rsi14 = float((100 - (100 / (1 + (delta.where(delta > 0, 0).rolling(14).mean() / (-delta.where(delta < 0, 0)).rolling(14).mean())))).iloc[-1])
-                    dev = ((curr - sma25) / sma25) * 100
-                    sl_pts = curr * (sl_percent / 100)
-                    qty = max(1, int((capital * (risk_pct / 100)) / sl_pts))
-                    sl_trig = round(curr - sl_pts, 1)
-                    sig = "BUY SIGNAL 🟢" if (dev <= deviation_limit and rsi14 <= rsi_limit) else "WAIT"
-                    scan_rows.append({"Symbol": sym, "Token": token_key, "LTP (₹)": round(curr, 2), "25-MA (₹)": round(sma25, 2), "Deviation (%)": round(dev, 2), "RSI (14)": round(rsi14, 1), "Qty": qty, "SL Price (₹)": sl_trig, "Status": sig})
-                time.sleep(0.08)
+                try:
+                    h_res = hist_api.get_historical_candle_data1(token_key, "day", to_date, from_date, "2.0")
+                    df = pd.DataFrame(h_res.data.candles, columns=['ts', 'o', 'h', 'l', 'close', 'v', 'oi']).iloc[::-1].reset_index(drop=True)
+                    
+                    ltp_res = quote_api.ltp(symbol=token_key, api_version="2.0")
+                    curr = float(list(ltp_res.data.values())[0].last_price)
+
+                    if len(df) >= 25 and curr > 0:
+                        sma25 = float(df['close'].rolling(25).mean().iloc[-1])
+                        delta = df['close'].diff()
+                        rsi14 = float((100 - (100 / (1 + (delta.where(delta > 0, 0).rolling(14).mean() / (-delta.where(delta < 0, 0)).rolling(14).mean())))).iloc[-1])
+                        dev = ((curr - sma25) / sma25) * 100
+                        sl_pts = curr * (sl_percent / 100)
+                        qty = max(1, int((capital * (risk_pct / 100)) / sl_pts))
+                        sl_trig = round(curr - sl_pts, 1)
+                        sig = "BUY SIGNAL 🟢" if (dev <= deviation_limit and rsi14 <= rsi_limit) else "WAIT"
+                        scan_rows.append({"Symbol": sym, "Token": token_key, "LTP (₹)": round(curr, 2), "25-MA (₹)": round(sma25, 2), "Deviation (%)": round(dev, 2), "RSI (14)": round(rsi14, 1), "Qty": qty, "SL Price (₹)": sl_trig, "Status": sig})
+                except Exception:
+                    pass
+                time.sleep(0.1)
 
             if scan_rows:
                 scan_df = pd.DataFrame(scan_rows).sort_values(by="Deviation (%)", ascending=True)
@@ -140,6 +143,8 @@ with tab1:
                         s_res = order_api.place_order(upstox_client.PlaceOrderRequest(qty, prod_code, "DAY", 0.0, "Kotegawa_SL", t_key, "SL-M", "SELL", 0, sl_p, False), "2.0")
                         st.session_state.logs.insert(0, f"[{now_time}] [LIVE] BUY {sym} ({qty}) @ ₹{ltp_v} | Entry: {e_res.data.order_id} | SL: {s_res.data.order_id}")
                     st.session_state.executed_symbols.append(sym)
+            else:
+                st.warning("Data fetch nahi ho paya. Kripya Access Token check karein.")
         except Exception as e:
             st.error(f"Error: {e}")
     else:
