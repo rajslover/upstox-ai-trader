@@ -104,7 +104,7 @@ def emergency_exit_all(o_api, p_api):
     except Exception:
         pass
     cnt = 0
-    for p in p_api.get_short_term_positions("2.0").data:
+    for p in (p_api.get_positions("2.0").data or []):
         if p.quantity != 0:
             side = "SELL" if p.quantity > 0 else "BUY"
             lim = round(float(p.last_price) * (0.99 if side == "SELL" else 1.01), 1)
