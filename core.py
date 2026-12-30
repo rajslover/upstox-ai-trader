@@ -79,7 +79,8 @@ def get_api_client(access_token: str = None):
 
 @st.cache_data(ttl=3600, show_spinner="Downloading NSE F&O Master...")
 def cached_fo():
-    fo_domain = "https://upstox.com"
+    fo_domain = "assets" + ".upstox.com"
+
     fo_path = "/market-quote/instruments/exchange/NSE.json.gz"
     url = f"https://{fo_domain}{fo_path}"
     resp = requests.get(url, timeout=25)
@@ -101,7 +102,7 @@ def get_opt(underlying: str, spot: float, opt_type: str):
     strikes = sorted(list({float(x["strike_price"]) for x in fo_list}))
     atm_strike = min(strikes, key=lambda s: abs(s - spot))
     matches = [x for x in fo_list if float(x["strike_price"]) == atm_strike]
-    matches.sort(key=lambda x: x.get("expiry", 0))
+    matches.ort(key=lambda x: x.get("expiry", 0))
     return matches[0] if matches else None
 
 def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_price, tgt_price, tag="QX"):
