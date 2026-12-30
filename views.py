@@ -117,3 +117,5 @@ def render():
     with tabs[3]:
         _render_algo_tab()
     with tabs[8]:
+        _render_token_tab(funds)
+    render_extra_tabs(tabs[0], tabs[1], tabs[2], tabs[4], tabs[5], tabs[6], tabs[7])
