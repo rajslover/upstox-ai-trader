@@ -26,10 +26,7 @@ STOCKS = {
 
 @st.cache_resource
 def get_bg_state():
-    return {
-        "running": False, "auto_sq_done": False, "exec_syms": [],
-        "logs": [], "last_scan": None, "params": {}, "tg_offset": 0, "thread_started": False
-    }
+    return {"running": False, "auto_sq_done": False, "exec_syms": list(), "logs": list(), "last_scan": None, "params": {}, "tg_offset": 0, "thread_started": False}
 
 def load_state():
     today_str = datetime.now(IST).strftime("%Y-%m-%d")
@@ -94,7 +91,7 @@ def _send_proxy_order(payload: dict):
 @st.cache_data(ttl=3600, show_spinner="Downloading NSE & BSE F&O Masters...")
 def cached_fo():
     fo_domain = "assets" + ".upstox.com"
-    out = []
+    out = list()
     for exch, seg in [("NSE", "NSE_FO"), ("BSE", "BSE_FO")]:
         try:
             resp = requests.get(f"https://{fo_domain}/market-quote/instruments/exchange/{exch}.json.gz", timeout=25)
@@ -134,9 +131,9 @@ def emergency_exit_all():
     bg = get_bg_state()
     api_host = "api" + ".upstox.com"
     hdrs = _upstox_headers()
-    actions = []
+    actions = list()
     try:
-        book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or []
+        book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
         for o in book:
             if o.get("status") in ("open", "trigger pending", "validation pending"):
                 oid = o["order_id"]
@@ -146,7 +143,7 @@ def emergency_exit_all():
         actions.append(f"Cancel Book Error: {e}")
     time.sleep(1.0)
     try:
-        pos = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or []
+        pos = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
         for p in pos:
             net_qty = int(p.get("quantity", 0))
             if net_qty != 0:
@@ -180,20 +177,20 @@ def process_telegram_commands():
     offset = bg.get("tg_offset", 0)
     try:
         res = requests.get(f"https://{tg_host}/bot{bot_tok}/getUpdates?offset={offset}&timeout=2", timeout=5).json()
-        for upd in res.get("result", []):
+        for upd in res.get("result", list()):
             bg["tg_offset"] = upd["update_id"] + 1
             msg = upd.get("message", {})
             if str(msg.get("chat", {}).get("id", "")) != auth_chat:
                 continue
             cmd = (msg.get("text") or "").strip().lower()
             if cmd == "/status":
-                send_telegram(f"Status: {'RUNNING 🟢 (24/7 BG)' if bg.get('running') else 'STOPPED 🔴'}\nTrades Today: {len(bg.get('exec_syms', []))}")
+                send_telegram(f"Status: {'RUNNING 🟢 (24/7 BG)' if bg.get('running') else 'STOPPED 🔴'}\nTrades Today: {len(bg.get('exec_syms', list()))}")
             elif cmd == "/balance":
                 api_host = "api" + ".upstox.com"
                 eq = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=_upstox_headers(), timeout=8).json().get("data", {}).get("equity", {})
                 send_telegram(f"💰 Available: ₹{float(eq.get('available_margin', 0) or 0):,.2f}\n🔒 Used: ₹{float(eq.get('used_margin', 0) or 0):,.2f}")
             elif cmd == "/positions":
-                pos = upstox_client.PortfolioApi(get_api_client()).get_positions(api_version="2.0").data or []
+                pos = upstox_client.PortfolioApi(get_api_client()).get_positions(api_version="2.0").data or list()
                 active = [f"{p.trading_symbol}: {p.quantity} | ₹{float(p.pnl or 0):,.2f}" for p in pos if int(p.quantity) != 0]
                 send_telegram("📈 Positions:\n" + ("\n".join(active) if active else "None"))
             elif cmd == "/start_bot":
