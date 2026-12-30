@@ -5,6 +5,8 @@ import plotly.express as px
 import streamlit as st
 import core
 import scanner
+import optchain
+import research
 from market_multi import (
     SEGMENT_UNIVERSE,
     SECTOR_HEATMAP_TILES,
@@ -20,15 +22,14 @@ from market_multi import (
 def render_pro_chart_and_ai(access_token: str, live_mode: bool):
     st.markdown('<div class="upx-section-title">📈 Pro Terminal Chart & AI Prediction</div>', unsafe_allow_html=True)
     c1, c2, c3, c4 = st.columns([1.3, 1.3, 0.9, 1.5])
-    segment = c1.selectbox("Segment", list(SEGMENT_UNIVERSE.keys()), key="chart_seg")
-    symbol_name = c2.selectbox("Instrument", list(SEGMENT_UNIVERSE[segment].keys()), key="chart_sym")
-    timeframe = c3.selectbox("Timeframe", ["5m", "15m", "1h", "1d"], index=1, key="chart_tf")
+    seg = c1.selectbox("Segment", list(SEGMENT_UNIVERSE.keys()), key="chart_seg")
+    sym = c2.selectbox("Instrument", list(SEGMENT_UNIVERSE[seg].keys()), key="chart_sym")
+    tf = c3.selectbox("Timeframe", ["5m", "15m", "1h", "1d"], index=1, key="chart_tf")
     pmap = {"5m": "5d", "15m": "10d", "1h": "1mo", "1d": "1y"}
-    df = fetch_ohlcv_with_indicators(SEGMENT_UNIVERSE[segment][symbol_name]["yf"], period=pmap[timeframe], interval=timeframe)
+    df = fetch_ohlcv_with_indicators(SEGMENT_UNIVERSE[seg][sym]["yf"], period=pmap[tf], interval=tf)
     ai = compute_ai_prediction(df)
     bcls = "upx-pill-green" if ("BUY" in ai["direction"] or "BULL" in ai["direction"]) else ("upx-pill-red" if ("SELL" in ai["direction"] or "BEAR" in ai["direction"]) else "upx-pill-purple")
     c4.markdown(f'<div style="padding-top:26px;"><span class="{bcls}">🤖 AI: {ai["direction"]} ({ai["confidence"]}%)</span></div>', unsafe_allow_html=True)
-
     if df.empty:
         st.warning("Live feed temporarily unavailable.")
         return
@@ -38,14 +39,14 @@ def render_pro_chart_and_ai(access_token: str, live_mode: bool):
     chg = ltp - float(prev_row["Close"])
     pct = (chg / float(prev_row["Close"])) * 100 if float(prev_row["Close"]) else 0.0
     opt_side = "CE" if ("BUY" in ai["direction"] or "BULL" in ai["direction"]) else "PE"
-    inst_token, resolved_symbol, resolved_lot = resolve_segment_contract(segment, symbol_name, ltp, opt_side)
+    inst_token, r_sym, r_lot = resolve_segment_contract(seg, sym, ltp, opt_side)
 
     m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric(f"{symbol_name} Spot", f"₹{ltp:,.2f}", f"{chg:+.2f} ({pct:+.2f}%)")
+    m1.metric(f"{sym} Spot", f"₹{ltp:,.2f}", f"{chg:+.2f} ({pct:+.2f}%)")
     m2.metric("AI Target", f"₹{ai['target_price']:,.2f}", f"{ai['expected_move_pct']:+.2f}%")
     m3.metric("AI Stop-Loss", f"₹{ai['stop_loss']:,.2f}", ai["regime"])
     m4.metric("RSI-14 / RSI-2", f"{last_row['RSI_14']:.1f} / {last_row['RSI_2']:.1f}", "Momentum")
-    m5.metric("Lot Size", f"{resolved_lot}", resolved_symbol[:18])
+    m5.metric("Lot Size", f"{r_lot}", r_sym[:18])
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.74, 0.26])
     fig.add_trace(go.Candlestick(x=df["Timestamp"], open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], increasing_line_color="#00C076", decreasing_line_color="#FF4D4D", name="Price"), row=1, col=1)
@@ -53,7 +54,7 @@ def render_pro_chart_and_ai(access_token: str, live_mode: bool):
     fig.add_trace(go.Scatter(x=df["Timestamp"], y=df["EMA_21"], line=dict(color="#F59E0B", width=1.4), name="EMA 21"), row=1, col=1)
     fig.add_trace(go.Scatter(x=df["Timestamp"], y=df["EMA_200"], line=dict(color="#38BDF8", width=1.8), name="EMA 200"), row=1, col=1)
     fig.add_trace(go.Scatter(x=df["Timestamp"], y=df["RSI_14"], line=dict(color="#7C3AED", width=1.6), name="RSI 14"), row=2, col=1)
-    fig.update_layout(height=440, margin=dict(l=10, r=10, t=20, b=10), paper_bgcolor="#121016", plot_bgcolor="#17141F", font=dict(color="#E5E7EB", size=11), xaxis_rangeslider_visible=False)
+    fig.update_layout(height=430, margin=dict(l=10, r=10, t=20, b=10), paper_bgcolor="#121016", plot_bgcolor="#17141F", font=dict(color="#E5E7EB", size=11), xaxis_rangeslider_visible=False)
     st.plotly_chart(fig, use_container_width=True)
 
     c_ai, c_ord = st.columns([1.15, 1.0])
@@ -61,30 +62,20 @@ def render_pro_chart_and_ai(access_token: str, live_mode: bool):
         st.markdown(f"**🧠 QuantX AI Breakdown — {ai['direction']}**")
         for f in ai["factors"]:
             st.markdown(f"• {f}")
-        st.caption(f"Contract: `{resolved_symbol}` (`{inst_token}`)")
     with c_ord:
-        st.markdown("**⚡ Instant Multi-Segment Order**")
         o1, o2, o3 = st.columns(3)
-        qty = o1.number_input("Qty", min_value=1, value=resolved_lot, step=resolved_lot, key="quick_qty")
-        prod = o2.selectbox("Product", ["I (Intraday)", "D (Delivery/NRML)"], key="quick_prod")
+        qty = o1.number_input("Qty", min_value=1, value=r_lot, step=r_lot, key="quick_qty")
+        prod = o2.selectbox("Product", ["I (Intraday)", "D (Delivery)"], key="quick_prod")
         otype = o3.selectbox("Type", ["MARKET", "LIMIT"], key="quick_otype")
-        if segment == "Options (CE / PE)":
+        if seg == "Options (CE / PE)":
             leg = st.radio("Leg", ["CE", "PE"], index=0 if opt_side == "CE" else 1, horizontal=True, key="opt_leg_pick")
-            inst_token, resolved_symbol, _ = resolve_segment_contract(segment, symbol_name, ltp, leg)
+            inst_token, r_sym, _ = resolve_segment_contract(seg, sym, ltp, leg)
         b1, b2 = st.columns(2)
         pcode = "I" if prod.startswith("I") else "D"
         if b1.button("🟢 BUY", use_container_width=True, key="btn_q_buy"):
-            if not live_mode:
-                st.info(f"[PAPER] BUY {qty} {resolved_symbol} @ ₹{ltp:,.2f}")
-            else:
-                res = execute_multi_segment_proxy_order(inst_token, resolved_symbol, qty, "BUY", otype, pcode, ltp)
-                st.success(res["message"]) if res.get("status") == "success" else st.error(res.get("message"))
+            st.info(f"[PAPER] BUY {qty} {r_sym}") if not live_mode else st.write(execute_multi_segment_proxy_order(inst_token, r_sym, qty, "BUY", otype, pcode, ltp))
         if b2.button("🔴 SELL", use_container_width=True, key="btn_q_sell"):
-            if not live_mode:
-                st.info(f"[PAPER] SELL {qty} {resolved_symbol} @ ₹{ltp:,.2f}")
-            else:
-                res = execute_multi_segment_proxy_order(inst_token, resolved_symbol, qty, "SELL", otype, pcode, ltp)
-                st.success(res["message"]) if res.get("status") == "success" else st.error(res.get("message"))
+            st.info(f"[PAPER] SELL {qty} {r_sym}") if not live_mode else st.write(execute_multi_segment_proxy_order(inst_token, r_sym, qty, "SELL", otype, pcode, ltp))
 
 
 def render_heatmaps_and_views():
@@ -102,10 +93,10 @@ def render_heatmaps_and_views():
         tdf["Size"] = tdf["pct"].abs() + 0.5
         tdf["Group"] = ["Indices"] * len(sec_tiles) + ["Equities"] * len(stk_tiles)
         fig = px.treemap(tdf, path=["Group", "name"], values="Size", color="pct", color_continuous_scale=["#8B1E24", "#262133", "#00A86B"], color_continuous_midpoint=0)
-        fig.update_layout(height=460, margin=dict(l=5, r=5, t=20, b=5), paper_bgcolor="#121016", font=dict(color="#FFF"))
+        fig.update_layout(height=450, margin=dict(l=5, r=5, t=20, b=5), paper_bgcolor="#121016", font=dict(color="#FFF"))
         st.plotly_chart(fig, use_container_width=True)
     else:
-        rows = [{"Segment": seg, "Symbol": s, "Key": m["upstox"], "Lot": m["lot"], "LTP": round(fetch_heatmap_snapshot([(s, m["yf"])])[0]["ltp"], 2)} for seg, syms in SEGMENT_UNIVERSE.items() for s, m in list(syms.items())[:3]]
+        rows = [{"Segment": s_name, "Symbol": s, "Key": m["upstox"], "Lot": m["lot"], "LTP": round(fetch_heatmap_snapshot([(s, m["yf"])])[0]["ltp"], 2)} for s_name, syms in SEGMENT_UNIVERSE.items() for s, m in list(syms.items())[:3]]
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
 
@@ -143,9 +134,15 @@ def render_extra_tabs(tab_chart, tab_heatmap, tab_portfolio, tab_optchain, tab_r
     with tab_portfolio:
         render_portfolio_pnl_and_history(tok, funds)
     with tab_optchain:
-        import optchain
         optchain.render_option_chain(tok)
     with tab_research:
-        import research
         research.render_research()
     with tab_backtest:
+        all_syms = {**getattr(core, "INDICES", {}), **getattr(core, "STOCKS", {})}
+        c1, c2, c3, c4 = st.columns(4)
+        bt_sym = c1.selectbox("Symbol", list(all_syms.keys()), key="bt_sym")
+        bt_strat = c2.selectbox("Strategy", ["Institutional Triple-Lock (Highest Accuracy)", "Connors RSI-2 Pullback", "Mean Reversion"], key="bt_strat")
+        bt_sl = c3.number_input("SL %", 0.5, 10.0, 1.5, 0.25, key="bt_sl")
+        bt_rr = c4.number_input("R:R", 1.0, 5.0, 2.0, 0.5, key="bt_rr")
+        if st.button("🚀 Run 90-Day Backtest", type="primary") and tok:
+            tdf = scanner.run_backtest(all_syms[bt_sym], 1.5, 32.0, bt_sl, bt_rr, bt_strat)
