@@ -6,3 +6,4 @@ pytz
 upstox-python-sdk
 streamlit-autorefresh
 yfinance
+plotly
