@@ -2,38 +2,27 @@ import requests
 import streamlit as st
 import pandas as pd
 import upstox_client
-from datetime import datetime
-from core import IST, get_api_client, emergency_exit_all, STOCKS, INDICES, get_bg_state
+from core import get_api_client, emergency_exit_all, STOCKS, INDICES, get_bg_state
 from optchain import get_fo_underlyings, get_option_chain_data
 from scanner import run_backtest
-from research import (
-    get_seasonality_matrix, get_weekday_seasonality,
-    compare_stocks_fundamentals, resolve_nse_equity_key
-)
+from research import get_seasonality_matrix, get_weekday_seasonality, compare_stocks_fundamentals, resolve_nse_equity_key
 
 def show_research_tab():
     st.subheader("🧠 AI Deep Stock Research & Watchlist Bridge")
     if not st.session_state.get("tok"):
         st.warning("Please configure your Upstox Access Token first.")
         return
-
     bg = get_bg_state()
     if "custom_stocks" not in bg:
         bg["custom_stocks"] = {}
-
     universe = {**INDICES, **STOCKS, **bg["custom_stocks"]}
-    r_tab1, r_tab2, r_tab3 = st.tabs([
-        "📆 Weekly Edge & Watchlist",
-        "📅 5-Year Monthly Seasonality",
-        "⚖️ Fundamental Comparison"
-    ])
+    r_tab1, r_tab2, r_tab3 = st.tabs(["📆 Weekly Edge & Watchlist", "📅 5-Year Monthly Seasonality", "⚖️ Fundamental Comparison"])
 
     with r_tab1:
         w1, w2 = st.columns([2, 1])
         w_sym = w1.selectbox("Select Preset Index or Stock", list(universe.keys()), key="wk_sym")
         custom_w = w2.text_input("Or Type Custom NSE Stock (e.g. HAL, IRCTC)", key="cust_w").strip().upper()
         active_sym = custom_w if custom_w else w_sym
-
         c_btn1, c_btn2 = st.columns(2)
         if c_btn1.button("📆 Analyze Mon–Fri Pattern", type="primary", use_container_width=True):
             with st.spinner(f"Analyzing weekday edge for {active_sym}..."):
@@ -46,7 +35,6 @@ def show_research_tab():
                         if wk_df.empty:
                             st.info("Insufficient historical data.")
                         else:
-                            # Highlight Next Trading Day (Thursday) Edge automatically
                             thu_row = wk_df[wk_df["Weekday"] == "Thursday"]
                             if not thu_row.empty:
                                 r = thu_row.iloc[0]
@@ -162,11 +150,7 @@ def show_port_tab():
                 pnl = float(h.get("pnl", 0.0) or 0.0)
                 tot_inv += qty * avg_p
                 tot_val += qty * ltp
-                hold_rows.append({
-                    "Symbol": h.get("tradingsymbol") or h.get("trading_symbol", ""),
-                    "Qty": qty, "Avg Price": round(avg_p, 2), "LTP": round(ltp, 2),
-                    "Current Val": round(qty * ltp, 2), "P&L (₹)": round(pnl, 2)
-                })
+                hold_rows.append({"Symbol": h.get("tradingsymbol") or h.get("trading_symbol", ""), "Qty": qty, "Avg Price": round(avg_p, 2), "LTP": round(ltp, 2), "Current Val": round(qty * ltp, 2), "P&L (₹)": round(pnl, 2)})
             hm1, hm2, hm3 = st.columns(3)
             hm1.metric("Total Invested", f"₹{tot_inv:,.2f}")
             hm2.metric("Current Value", f"₹{tot_val:,.2f}")
@@ -190,3 +174,9 @@ def show_port_tab():
             ord_rows = [{"Time": o.order_timestamp, "Symbol": o.trading_symbol, "Side": o.transaction_type, "Type": o.order_type, "Qty": o.quantity, "Price": o.price, "Status": o.status} for o in orders]
             st.dataframe(pd.DataFrame(ord_rows), use_container_width=True, hide_index=True)
         else:
+            st.caption("No orders placed today.")
+    except Exception as e:
+        st.error(f"Portfolio & Funds Fetch Error: {e}")
+
+def show_bt_tab():
+    st.subheader("⏪ 90-Day Strategy Backtester")
