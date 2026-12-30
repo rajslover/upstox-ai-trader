@@ -113,9 +113,9 @@ def render():
     funds = fetch_upstox_profile_and_funds(st.session_state.get("tok", ""))
     st.session_state["upx_funds"] = funds
     _render_top_bar(funds)
-    tabs = st.tabs(["📈 Pro Charts & AI", "🟩 Heatmaps & Views", "💼 Portfolio & P&L", "🤖 Algo Engine", "⛓️ Option Chain", "🔬 AI Research", "🧪 Backtester", "📜 Audit Logs", "🔑 Token & Alerts"])
-    with tabs[3]:
+    tabs = st.tabs(["🤖 Algo Engine", "📈 Pro Charts & AI", "🟩 Heatmaps & Views", "💼 Portfolio & P&L", "⛓️ Option Chain", "🔬 AI Research", "🧪 Backtester", "📜 Audit Logs", "🔑 Token & Alerts"])
+    with tabs[0]:
         _render_algo_tab()
     with tabs[8]:
         _render_token_tab(funds)
-    render_extra_tabs(tabs[0], tabs[1], tabs[2], tabs[4], tabs[5], tabs[6], tabs[7])
+    render_extra_tabs(tabs[1], tabs[2], tabs[3], tabs[4], tabs[5], tabs[6], tabs[7])
