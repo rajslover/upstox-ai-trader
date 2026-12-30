@@ -7,22 +7,15 @@ IST = pytz.timezone("Asia/Kolkata")
 TODAY = datetime.now(IST).strftime("%Y-%m-%d")
 TOKEN_FILE = "daily_token.json"
 
-p_user = "ktqmcsme"
-p_pass = "se2y5l4tybos"
-p_ip = "2.57" + ".20.2"
-p_port = "6983"
+p_user, p_pass, p_ip, p_port = "ktqmcsme", "se2y5l4tybos", "2.57" + ".20.2", "6983"
 PROXY_URL = f"http://{p_user}:{p_pass}@{p_ip}:{p_port}"
 PROXIES = {"http": PROXY_URL, "https": PROXY_URL}
 
 INDICES = {
-    "NIFTY 50": "NSE_INDEX|Nifty 50",
-    "BANKNIFTY": "NSE_INDEX|Nifty Bank",
-    "FINNIFTY": "NSE_INDEX|Nifty Fin Service",
-    "MIDCPNIFTY": "NSE_INDEX|NIFTY MID SELECT",
-    "SENSEX": "BSE_INDEX|SENSEX",
-    "BANKEX": "BSE_INDEX|BANKEX",
+    "NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank",
+    "FINNIFTY": "NSE_INDEX|Nifty Fin Service", "MIDCPNIFTY": "NSE_INDEX|NIFTY MID SELECT",
+    "SENSEX": "BSE_INDEX|SENSEX", "BANKEX": "BSE_INDEX|BANKEX",
 }
-
 STOCKS = {
     "RELIANCE": "NSE_EQ|INE002A01018", "TCS": "NSE_EQ|INE467B01029", "HDFCBANK": "NSE_EQ|INE040A01034",
     "ICICIBANK": "NSE_EQ|INE090A01021", "INFY": "NSE_EQ|INE009A01021", "SBIN": "NSE_EQ|INE062A01020",
@@ -70,8 +63,7 @@ def get_api_client(access_token: str = None):
     return upstox_client.ApiClient(cfg)
 
 def _upstox_headers():
-    tok = st.session_state.get("tok", "").strip()
-    return {"accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {tok}"}
+    return {"accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {st.session_state.get('tok', '').strip()}"}
 
 def _send_proxy_order(payload: dict):
     api_host = "api" + ".upstox.com"
@@ -173,17 +165,21 @@ def process_telegram_commands():
                 continue
             cmd = (msg.get("text") or "").strip().lower()
             if cmd == "/status":
-                state_str = "RUNNING 🟢" if st.session_state.get("bot_running") else "STOPPED 🔴"
-                send_telegram(f"Status: {state_str}\nExecuted Today: {len(st.session_state.get('exec_syms', []))} trades")
+                send_telegram(f"Status: {'RUNNING 🟢' if st.session_state.get('bot_running') else 'STOPPED 🔴'}\nTrades: {len(st.session_state.get('exec_syms', []))}")
             elif cmd == "/balance":
                 api_host = "api" + ".upstox.com"
                 eq = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=_upstox_headers(), timeout=8).json().get("data", {}).get("equity", {})
-                send_telegram(f"💰 Available Capital: ₹{float(eq.get('available_margin', 0) or 0):,.2f}\n🔒 Used Margin: ₹{float(eq.get('used_margin', 0) or 0):,.2f}")
+                send_telegram(f"💰 Available: ₹{float(eq.get('available_margin', 0) or 0):,.2f}\n🔒 Used: ₹{float(eq.get('used_margin', 0) or 0):,.2f}")
             elif cmd == "/positions":
                 pos = upstox_client.PortfolioApi(get_api_client()).get_positions(api_version="2.0").data or []
-                active = [f"{p.trading_symbol}: Qty {p.quantity} | MTM ₹{float(p.pnl or 0):,.2f}" for p in pos if int(p.quantity) != 0]
-                send_telegram("📈 Open Positions:\n" + ("\n".join(active) if active else "No active positions."))
+                active = [f"{p.trading_symbol}: {p.quantity} | ₹{float(p.pnl or 0):,.2f}" for p in pos if int(p.quantity) != 0]
+                send_telegram("📈 Positions:\n" + ("\n".join(active) if active else "None"))
             elif cmd == "/start_bot":
                 st.session_state.bot_running = True
-                send_telegram("▶️ Remote Command: QuantX Pro Engine STARTED!")
+                send_telegram("▶️ QuantX Pro STARTED!")
             elif cmd == "/stop_bot":
+                st.session_state.bot_running = False
+                send_telegram("⏹️ QuantX Pro STOPPED!")
+            elif cmd == "/kill":
+                emergency_exit_all()
+    except Exception:
