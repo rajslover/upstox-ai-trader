@@ -65,7 +65,7 @@ def send_telegram(msg: str):
     chat_id = st.session_state.get("tg_chat") or st_data.get("tg_chat")
     if bot_tok and chat_id:
         try:
-            tg_domain = "api.telegram.org"
+            tg_domain = "api" + ".telegram.org"
             url = f"https://{tg_domain}/bot{bot_tok.strip()}/sendMessage"
             requests.post(url, json={"chat_id": chat_id.strip(), "text": f"🤖 QuantX Pro:\n{msg}"}, timeout=5)
         except Exception:
@@ -80,7 +80,6 @@ def get_api_client(access_token: str = None):
 @st.cache_data(ttl=3600, show_spinner="Downloading NSE F&O Master...")
 def cached_fo():
     fo_domain = "assets" + ".upstox.com"
-
     fo_path = "/market-quote/instruments/exchange/NSE.json.gz"
     url = f"https://{fo_domain}{fo_path}"
     resp = requests.get(url, timeout=25)
@@ -102,7 +101,7 @@ def get_opt(underlying: str, spot: float, opt_type: str):
     strikes = sorted(list({float(x["strike_price"]) for x in fo_list}))
     atm_strike = min(strikes, key=lambda s: abs(s - spot))
     matches = [x for x in fo_list if float(x["strike_price"]) == atm_strike]
-    matches.ort(key=lambda x: x.get("expiry", 0))
+    matches.sort(key=lambda x: x.get("expiry", 0))
     return matches[0] if matches else None
 
 def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_price, tgt_price, tag="QX"):
@@ -120,7 +119,6 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
         send_telegram(log)
         return log
 
-    # Leg 1: LIMIT Entry
     b_entry = upstox_client.PlaceOrderRequest(
         quantity=int(qty), product=prod, validity="DAY", price=entry_limit,
         tag=f"{tag}_ENT", instrument_token=inst_key, order_type="LIMIT",
@@ -128,7 +126,6 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
     )
     res_ent = order_api.place_order(b_entry, api_version="2.0")
 
-    # Leg 2: Server-Side Stop-Loss (SL)
     b_sl = upstox_client.PlaceOrderRequest(
         quantity=int(qty), product=prod, validity="DAY", price=sl_limit,
         tag=f"{tag}_SL", instrument_token=inst_key, order_type="SL",
@@ -136,7 +133,6 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
     )
     res_sl = order_api.place_order(b_sl, api_version="2.0")
 
-    # Leg 3: Target LIMIT Sell
     b_tgt = upstox_client.PlaceOrderRequest(
         quantity=int(qty), product=prod, validity="DAY", price=tgt_limit,
         tag=f"{tag}_TGT", instrument_token=inst_key, order_type="LIMIT",
@@ -198,3 +194,47 @@ def check_auto_squareoff():
         st.session_state.logs.insert(0, f"[{now_ist.strftime('%H:%M:%S')}] ⏰ AUTO 3:15 PM SQUARE-OFF EXECUTED")
         return actions
     return None
+
+def process_telegram_commands():
+    """Reads latest Telegram messages from authorized Chat ID and executes remote bot commands."""
+    st_data = load_state()
+    bot_tok = (st.session_state.get("tg_token") or st_data.get("tg_token") or "").strip()
+    auth_chat = str(st.session_state.get("tg_chat") or st_data.get("tg_chat") or "").strip()
+    if not bot_tok or not auth_chat:
+        return
+
+    tg_host = "api" + ".telegram.org"
+    offset = st.session_state.get("tg_offset", 0)
+    try:
+        url = f"https://{tg_host}/bot{bot_tok}/getUpdates?offset={offset}&timeout=2"
+        res = requests.get(url, timeout=5).json()
+        for upd in res.get("result", []):
+            st.session_state.tg_offset = upd["update_id"] + 1
+            msg = upd.get("message", {})
+            sender_id = str(msg.get("chat", {}).get("id", ""))
+            cmd = (msg.get("text") or "").strip().lower()
+
+            if sender_id != auth_chat:
+                continue
+
+            if cmd == "/status":
+                state_str = "RUNNING 🟢" if st.session_state.get("bot_running") else "STOPPED 🔴"
+                send_telegram(f"Status: {state_str}\nExecuted Today: {len(st.session_state.get('exec_syms', []))} trades")
+
+            elif cmd == "/balance":
+                api_host = "api" + ".upstox.com"
+                hdrs = {"accept": "application/json", "Authorization": f"Bearer {st.session_state.get('tok', '').strip()}"}
+                f_res = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=hdrs, timeout=8).json()
+                eq = f_res.get("data", {}).get("equity", {})
+                avail = float(eq.get("available_margin", 0) or 0)
+                used = float(eq.get("used_margin", 0) or 0)
+                send_telegram(f"💰 Available Capital: ₹{avail:,.2f}\n🔒 Used Margin: ₹{used:,.2f}")
+
+            elif cmd == "/positions":
+                port_api = upstox_client.PortfolioApi(get_api_client())
+                pos = port_api.get_positions(api_version="2.0").data or []
+                active = [f"{p.trading_symbol}: Qty {p.quantity} | MTM ₹{float(p.pnl or 0):,.2f}" for p in pos if int(p.quantity) != 0]
+                send_telegram("📈 Open Positions:\n" + ("\n".join(active) if active else "No active positions."))
+
+            elif cmd == "/start_bot":
+                st.session_state.bot_running = True
