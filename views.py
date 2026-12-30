@@ -3,7 +3,11 @@ import requests
 import upstox_client
 from urllib.parse import urlencode
 from streamlit_autorefresh import st_autorefresh
-from core import TODAY, load_state, save_state, get_api_client, place_bracket_order, send_telegram, check_auto_squareoff
+from core import (
+    TODAY, load_state, save_state, get_api_client,
+    place_bracket_order, send_telegram, check_auto_squareoff,
+    process_telegram_commands
+)
 from scanner import run_live_scanner
 from tabs_extra import show_oc_tab, show_port_tab, show_bt_tab, show_logs_tab, show_research_tab
 
@@ -11,7 +15,7 @@ def render():
     st.set_page_config(page_title="QuantX Pro | Upstox AI Algo", page_icon="⚡", layout="wide")
     saved = load_state()
     defaults = {
-        "bot_running": False, "auto_sq_done": False, "exec_syms": [], "logs": [],
+        "bot_running": False, "auto_sq_done": False, "exec_syms": [], "logs": [], "tg_offset": 0,
         "tok": saved.get("token", ""), "tg_token": saved.get("tg_token", ""), "tg_chat": saved.get("tg_chat", ""),
     }
     for k, v in defaults.items():
@@ -22,7 +26,8 @@ def render():
         st_autorefresh(interval=60 * 1000, key="qx_autorefresh")
 
     st.title("⚡ QuantX Pro — Upstox AI Algo Suite")
-    st.caption(f"Session Date: **{TODAY}** | Institutional 3-Leg Bracket, AI Research & Auto-Risk Engine")
+    process_telegram_commands()
+    st.caption(f"Session Date: **{TODAY}** | Institutional 3-Leg Bracket, AI Research & Telegram Remote Engine")
 
     t_bot, t_res, t_oc, t_port, t_bt, t_setup, t_logs = st.tabs([
         "🤖 Algo Engine", "🧠 AI Research", "📊 Option Chain", "💼 Portfolio & Kill-Switch",
@@ -68,7 +73,7 @@ def render():
                 st.warning("Please enter API Key, API Secret, and Auth Code.")
 
         st.divider()
-        st.subheader("2. Telegram Live Trade Alerts (Optional)")
+        st.subheader("2. Telegram Live Trade Alerts & Remote Control")
         tc1, tc2 = st.columns(2)
         tg_tok = tc1.text_input("Telegram Bot Token", value=st.session_state.tg_token, type="password")
         tg_cid = tc2.text_input("Telegram Chat ID", value=st.session_state.tg_chat)
@@ -76,7 +81,7 @@ def render():
             st.session_state.tg_token = tg_tok
             st.session_state.tg_chat = tg_cid
             save_state(tg_token=tg_tok, tg_chat=tg_cid)
-            send_telegram("✅ QuantX Pro Telegram Alerts Connected!")
+            send_telegram("✅ QuantX Pro Connected!\nCommands: /status, /balance, /positions, /start_bot, /stop_bot, /kill")
             st.success("Telegram settings saved & test message dispatched.")
 
     with t_bot:
