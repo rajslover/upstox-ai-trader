@@ -42,9 +42,6 @@ def render():
         "🔑 Token & Alerts", "📜 Audit Logs"
     ])
 
-    # ==========================================
-    # TAB 6: TOKEN & TELEGRAM SETUP
-    # ==========================================
     with t_setup:
         st.subheader("1. Daily Upstox API v2 Authentication")
         c1, c2 = st.columns(2)
@@ -105,9 +102,6 @@ def render():
             send_telegram("✅ QuantX Pro Telegram Alerts Connected!")
             st.success("Telegram settings saved & test message dispatched.")
 
-    # ==========================================
-    # TAB 1: MAIN ALGO ENGINE
-    # ==========================================
     with t_bot:
         tok_input = st.text_input("Active Upstox Access Token", value=st.session_state.tok, type="password")
         if tok_input and tok_input != st.session_state.tok:
@@ -208,3 +202,9 @@ def render():
                 if st.session_state.logs:
                     st.subheader("⚡ Recent Executions")
                     for lg in st.session_state.logs[:5]:
+                        st.info(lg)
+                if not scan_df.empty:
+                    st.dataframe(scan_df.drop(columns=["Token"]), use_container_width=True, hide_index=True)
+            except Exception as e:
+                st.error(f"Scanner Cycle Error: {e}")
+        else:
