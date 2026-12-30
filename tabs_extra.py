@@ -75,24 +75,38 @@ def show_oc_tab():
         st.error(f"Option Chain Error: {e}")
 
 def show_port_tab():
-    st.subheader("💼 Live Portfolio, MTM & Kill-Switch")
+    st.subheader("💼 Live Capital, Portfolio, MTM & Kill-Switch")
     if not st.session_state.get("tok"):
         st.warning("Please configure your Upstox Access Token first.")
         return
 
-    st.error("⚠️ Emergency Risk Control")
-    if st.button("🚨 KILL-SWITCH: CANCEL ALL ORDERS & SQUARE OFF POSITIONS", type="primary", use_container_width=True):
-        with st.spinner("Executing Emergency Exit..."):
-            res = emergency_exit_all()
-            for line in res:
-                st.warning(line)
-
-    st.divider()
     try:
         client = get_api_client()
+        user_api = upstox_client.UserApi(client)
         port_api = upstox_client.PortfolioApi(client)
         order_api = upstox_client.OrderApi(client)
 
+        # Live Capital & Margin Balance
+        funds = user_api.get_user_fund_margin(api_version="2.0").data
+        eq_funds = getattr(funds, "equity", None)
+        if eq_funds:
+            avail_margin = float(getattr(eq_funds, "available_margin", 0.0) or 0.0)
+            used_margin = float(getattr(eq_funds, "used_margin", 0.0) or 0.0)
+            payin = float(getattr(eq_funds, "payin_amount", 0.0) or 0.0)
+            f1, f2, f3 = st.columns(3)
+            f1.metric("💰 Available Capital", f"₹{avail_margin:,.2f}")
+            f2.metric("🔒 Used Margin", f"₹{used_margin:,.2f}")
+            f3.metric("📥 Today's Pay-in", f"₹{payin:,.2f}")
+
+        st.divider()
+        st.error("⚠️ Emergency Risk Control")
+        if st.button("🚨 KILL-SWITCH: CANCEL ALL ORDERS & SQUARE OFF POSITIONS", type="primary", use_container_width=True):
+            with st.spinner("Executing Emergency Exit..."):
+                res = emergency_exit_all()
+                for line in res:
+                    st.warning(line)
+
+        st.divider()
         positions = port_api.get_positions(api_version="2.0").data or []
         if positions:
             pos_rows = []
@@ -130,7 +144,7 @@ def show_port_tab():
         else:
             st.caption("No orders placed today.")
     except Exception as e:
-        st.error(f"Portfolio Fetch Error: {e}")
+        st.error(f"Portfolio & Funds Fetch Error: {e}")
 
 def show_bt_tab():
     st.subheader("⏪ 90-Day Strategy Backtester")
@@ -176,4 +190,3 @@ def show_logs_tab():
             st.code(entry, language="text")
     else:
         st.caption("No execution logs recorded in this session yet.")
-
