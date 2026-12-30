@@ -5,18 +5,7 @@ import pandas as pd
 import yfinance as yf
 import streamlit as st
 from datetime import datetime
-
-from core import (
-    PROXIES,
-    MCX_COMMODITIES,
-    FOREX_PAIRS,
-    _active_token,
-    _upstox_headers,
-    _send_proxy_order,
-    get_opt,
-    get_nearest_future,
-    send_telegram,
-)
+from core import PROXIES, MCX_COMMODITIES, FOREX_PAIRS, _active_token, _upstox_headers, _send_proxy_order, get_opt, get_nearest_future, send_telegram
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -32,27 +21,17 @@ SEGMENT_UNIVERSE = {
         "ITC": {"upstox": "NSE_EQ|INE154A01025", "yf": "ITC.NS", "lot": 1},
         "POWERGRID": {"upstox": "NSE_EQ|INE752E01010", "yf": "POWERGRID.NS", "lot": 1},
         "M&MFIN": {"upstox": "NSE_EQ|INE774D01024", "yf": "M&MFIN.NS", "lot": 1},
-        "BPCL": {"upstox": "NSE_EQ|INE029A01011", "yf": "BPCL.NS", "lot": 1},
-        "CANBK": {"upstox": "NSE_EQ|INE476A01022", "yf": "CANBK.NS", "lot": 1},
-        "COALINDIA": {"upstox": "NSE_EQ|INE522F01014", "yf": "COALINDIA.NS", "lot": 1},
-        "YESBANK": {"upstox": "NSE_EQ|INE528G01035", "yf": "YESBANK.NS", "lot": 1},
-        "VEDL": {"upstox": "NSE_EQ|INE205A01025", "yf": "VEDL.NS", "lot": 1},
     },
     "Options (CE / PE)": {
         "NIFTY 50": {"upstox": "NSE_INDEX|Nifty 50", "yf": "^NSEI", "lot": 75},
         "BANKNIFTY": {"upstox": "NSE_INDEX|Nifty Bank", "yf": "^NSEBANK", "lot": 30},
         "SENSEX": {"upstox": "BSE_INDEX|SENSEX", "yf": "^BSESN", "lot": 20},
         "FINNIFTY": {"upstox": "NSE_INDEX|Nifty Fin Service", "yf": "NIFTY_FIN_SERVICE.NS", "lot": 65},
-        "MIDCPNIFTY": {"upstox": "NSE_INDEX|NIFTY MID SELECT", "yf": "NIFTY_MID_SELECT.NS", "lot": 120},
-        "RELIANCE": {"upstox": "NSE_EQ|INE002A01018", "yf": "RELIANCE.NS", "lot": 250},
-        "HDFCBANK": {"upstox": "NSE_EQ|INE040A01034", "yf": "HDFCBANK.NS", "lot": 550},
     },
     "Futures (Index & Stock)": {
         "NIFTY 50": {"upstox": "NSE_INDEX|Nifty 50", "yf": "^NSEI", "lot": 75},
         "BANKNIFTY": {"upstox": "NSE_INDEX|Nifty Bank", "yf": "^NSEBANK", "lot": 30},
         "SENSEX": {"upstox": "BSE_INDEX|SENSEX", "yf": "^BSESN", "lot": 20},
-        "RELIANCE": {"upstox": "NSE_EQ|INE002A01018", "yf": "RELIANCE.NS", "lot": 250},
-        "SBIN": {"upstox": "NSE_EQ|INE062A01020", "yf": "SBIN.NS", "lot": 750},
     },
     "MCX Commodities": {
         "GOLD (MCX)": {"upstox": MCX_COMMODITIES["GOLD (MCX)"], "yf": "GC=F", "lot": 100},
@@ -70,18 +49,9 @@ SEGMENT_UNIVERSE = {
 }
 
 SECTOR_HEATMAP_TILES = [
-    ("NIFTY OIL & GAS", "^CNXENERGY"),
-    ("NIFTY IT", "^CNXIT"),
-    ("NIFTY PSU BANK", "^CNXPSUBANK"),
-    ("NIFTY PHARMA", "^CNXPHARMA"),
-    ("NIFTY BANK", "^NSEBANK"),
-    ("NIFTY 50", "^NSEI"),
-    ("NIFTY AUTO", "^CNXAUTO"),
-    ("NIFTY PVT BANK", "NIFTY_PVT_BANK.NS"),
-    ("NIFTY ENERGY", "^CNXENERGY"),
-    ("NIFTY FIN SERVICE", "NIFTY_FIN_SERVICE.NS"),
-    ("NIFTY FMCG", "^CNXFMCG"),
-    ("INDIA VIX", "^INDIAVIX"),
+    ("NIFTY OIL & GAS", "^CNXENERGY"), ("NIFTY IT", "^CNXIT"), ("NIFTY PSU BANK", "^CNXPSUBANK"),
+    ("NIFTY PHARMA", "^CNXPHARMA"), ("NIFTY BANK", "^NSEBANK"), ("NIFTY 50", "^NSEI"),
+    ("NIFTY AUTO", "^CNXAUTO"), ("NIFTY FMCG", "^CNXFMCG"), ("INDIA VIX", "^INDIAVIX"),
 ]
 
 
@@ -90,45 +60,33 @@ def fetch_upstox_profile_and_funds(access_token: str = None) -> dict:
     if not tok:
         return {"connected": False, "available_margin": 0.0, "used_margin": 0.0, "user_name": "TRADER", "user_id": "N/A"}
     try:
-        api_host = "api" + ".upstox.com"
+        host = "api" + ".upstox.com"
         hdrs = _upstox_headers(tok)
-        funds_resp = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=hdrs, timeout=6)
-        prof_resp = requests.get(f"https://{api_host}/v2/user/profile", headers=hdrs, timeout=6)
-        avail, used = 0.0, 0.0
-        if funds_resp.status_code == 200:
-            eq = funds_resp.json().get("data", {}).get("equity", {})
-            avail = float(eq.get("available_margin", 0.0) or 0.0)
-            used = float(eq.get("used_margin", 0.0) or 0.0)
-        uname, uid = "TRADER", "UPSTOX"
-        if prof_resp.status_code == 200:
-            pdata = prof_resp.json().get("data", {})
-            uname = pdata.get("user_name", "TRADER")
-            uid = pdata.get("user_id", "UPSTOX")
-        return {"connected": funds_resp.status_code == 200, "available_margin": avail, "used_margin": used, "user_name": uname, "user_id": uid}
+        fr = requests.get(f"https://{host}/v2/user/get-funds-and-margin", headers=hdrs, timeout=6)
+        pr = requests.get(f"https://{host}/v2/user/profile", headers=hdrs, timeout=6)
+        eq = fr.json().get("data", {}).get("equity", {}) if fr.status_code == 200 else {}
+        pd_info = pr.json().get("data", {}) if pr.status_code == 200 else {}
+        return {"connected": fr.status_code == 200, "available_margin": float(eq.get("available_margin", 0.0) or 0.0), "used_margin": float(eq.get("used_margin", 0.0) or 0.0), "user_name": pd_info.get("user_name", "TRADER"), "user_id": pd_info.get("user_id", "UPSTOX")}
     except Exception:
         return {"connected": False, "available_margin": 0.0, "used_margin": 0.0, "user_name": "TRADER", "user_id": "N/A"}
 
 
 def fetch_upstox_orders_positions_holdings(access_token: str = None) -> dict:
-    result = {"orders": list(), "positions": list(), "holdings": list()}
+    out = {"orders": list(), "positions": list(), "holdings": list()}
     tok = _active_token(access_token)
     if not tok:
-        return result
-    api_host = "api" + ".upstox.com"
+        return out
+    host = "api" + ".upstox.com"
     hdrs = _upstox_headers(tok)
-    endpoints = {
-        "orders": f"https://{api_host}/v2/order/retrieve-all",
-        "positions": f"https://{api_host}/v2/portfolio/short-term-positions",
-        "holdings": f"https://{api_host}/v2/portfolio/long-term-holdings",
-    }
-    for key, url in endpoints.items():
+    urls = {"orders": f"https://{host}/v2/order/retrieve-all", "positions": f"https://{host}/v2/portfolio/short-term-positions", "holdings": f"https://{host}/v2/portfolio/long-term-holdings"}
+    for k, u in urls.items():
         try:
-            r = requests.get(url, headers=hdrs, proxies=PROXIES, timeout=8)
+            r = requests.get(u, headers=hdrs, proxies=PROXIES, timeout=8)
             if r.status_code == 200:
-                result[key] = r.json().get("data") or list()
+                out[k] = r.json().get("data") or list()
         except Exception:
-            result[key] = list()
-    return result
+            pass
+    return out
 
 
 @st.cache_data(ttl=45)
@@ -140,21 +98,16 @@ def fetch_ohlcv_with_indicators(yf_symbol: str, period: str = "5d", interval: st
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = [c[0] for c in df.columns]
         df = df.reset_index()
-        time_col = "Datetime" if "Datetime" in df.columns else "Date"
-        df.rename(columns={time_col: "Timestamp"}, inplace=True)
+        df.rename(columns={("Datetime" if "Datetime" in df.columns else "Date"): "Timestamp"}, inplace=True)
         close = df["Close"].astype(float)
         df["EMA_9"] = close.ewm(span=9, adjust=False).mean()
         df["EMA_21"] = close.ewm(span=21, adjust=False).mean()
         df["EMA_200"] = close.ewm(span=200, adjust=False).mean()
         delta = close.diff()
-        gain = delta.clip(lower=0).rolling(window=14).mean()
-        loss = (-delta.clip(upper=0)).rolling(window=14).mean()
-        df["RSI_14"] = 100 - (100 / (1 + (gain / loss.replace(0, np.nan))))
-        gain2 = delta.clip(lower=0).rolling(window=2).mean()
-        loss2 = (-delta.clip(upper=0)).rolling(window=2).mean()
-        df["RSI_2"] = 100 - (100 / (1 + (gain2 / loss2.replace(0, np.nan))))
+        df["RSI_14"] = 100 - (100 / (1 + (delta.clip(lower=0).rolling(14).mean() / (-delta.clip(upper=0)).rolling(14).mean().replace(0, np.nan))))
+        df["RSI_2"] = 100 - (100 / (1 + (delta.clip(lower=0).rolling(2).mean() / (-delta.clip(upper=0)).rolling(2).mean().replace(0, np.nan))))
         tr = pd.concat([df["High"] - df["Low"], (df["High"] - close.shift()).abs(), (df["Low"] - close.shift()).abs()], axis=1).max(axis=1)
-        df["ATR_14"] = tr.rolling(window=14).mean()
+        df["ATR_14"] = tr.rolling(14).mean()
         return df.dropna(subset=["Close"]).reset_index(drop=True)
     except Exception:
         return pd.DataFrame()
@@ -162,46 +115,49 @@ def fetch_ohlcv_with_indicators(yf_symbol: str, period: str = "5d", interval: st
 
 def compute_ai_prediction(df: pd.DataFrame) -> dict:
     if df is None or len(df) < 25:
-        return {"direction": "NEUTRAL", "confidence": 50.0, "target_price": 0.0, "stop_loss": 0.0, "expected_move_pct": 0.0, "regime": "INSUFFICIENT DATA", "factors": ["Waiting for sufficient bars"]}
+        return {"direction": "NEUTRAL", "confidence": 50.0, "target_price": 0.0, "stop_loss": 0.0, "expected_move_pct": 0.0, "regime": "INSUFFICIENT DATA", "factors": ["Waiting for bars"]}
     last = df.iloc[-1]
-    price = float(last["Close"])
-    ema9, ema21, ema200 = float(last["EMA_9"]), float(last["EMA_21"]), float(last["EMA_200"])
+    price, ema9, ema21, ema200 = float(last["Close"]), float(last["EMA_9"]), float(last["EMA_21"]), float(last["EMA_200"])
     rsi14 = float(last["RSI_14"]) if pd.notna(last["RSI_14"]) else 50.0
     rsi2 = float(last["RSI_2"]) if pd.notna(last["RSI_2"]) else 50.0
     atr = float(last["ATR_14"]) if pd.notna(last["ATR_14"]) else price * 0.005
-
-    score, factors = 0.0, list()
-    if price > ema200:
-        score += 22
-        factors.append("Macro Trend Bullish: Price above 200-EMA")
-    else:
-        score -= 22
-        factors.append("Macro Trend Bearish: Price below 200-EMA")
-    if ema9 > ema21:
-        score += 20
-        factors.append("Short-Term Momentum: EMA-9 above EMA-21")
-    else:
-        score -= 20
-        factors.append("Short-Term Weakness: EMA-9 below EMA-21")
-    if rsi2 <= 15 and price > ema200:
-        score += 25
-        factors.append(f"Triple-Lock Pullback: RSI-2 oversold ({rsi2:.1f})")
-    elif 55 <= rsi14 <= 72:
-        score += 15
-        factors.append(f"Healthy Momentum Zone: RSI-14 at {rsi14:.1f}")
-
+    score, factors = (22.0 if price > ema200 else -22.0) + (20.0 if ema9 > ema21 else -20.0), [f"Price vs 200-EMA: {'Above' if price > ema200 else 'Below'}", f"EMA-9 vs 21: {'Bullish' if ema9 > ema21 else 'Bearish'}", f"RSI-14: {rsi14:.1f} | RSI-2: {rsi2:.1f}"]
     prob_up = float(np.clip(50 + score * 0.5, 10.0, 92.0))
-    if prob_up >= 58:
-        direction = "STRONG BUY" if prob_up >= 72 else "BULLISH"
-        confidence, target, sl = prob_up, price + (1.8 * atr), price - (1.0 * atr)
-    elif prob_up <= 42:
-        direction = "STRONG SELL" if prob_up <= 28 else "BEARISH"
-        confidence, target, sl = 100.0 - prob_up, price - (1.8 * atr), price + (1.0 * atr)
-    else:
-        direction = "SIDEWAYS / RANGE"
-        confidence, target, sl = 50.0 + abs(prob_up - 50.0), price + atr, price - atr
+    direction = ("STRONG BUY" if prob_up >= 72 else "BULLISH") if prob_up >= 58 else (("STRONG SELL" if prob_up <= 28 else "BEARISH") if prob_up <= 42 else "SIDEWAYS")
+    target = price + (1.8 * atr) if prob_up >= 50 else price - (1.8 * atr)
+    sl = price - atr if prob_up >= 50 else price + atr
+    return {"direction": direction, "confidence": round(prob_up if prob_up >= 50 else 100 - prob_up, 1), "target_price": round(target, 2), "stop_loss": round(sl, 2), "expected_move_pct": round(((target - price) / max(price, 1e-6)) * 100, 2), "regime": "VOLATILE" if (atr / max(price, 1e-6)) > 0.008 else "CONTROLLED", "factors": factors}
 
-    return {
-        "direction": direction,
-        "confidence": round(confidence, 1),
-        "target_price": round(target, 2),
+
+@st.cache_data(ttl=60)
+def fetch_heatmap_snapshot(items: list) -> list:
+    tiles = list()
+    for label, yf_sym in items:
+        try:
+            hist = yf.Ticker(yf_sym).history(period="5d")
+            ltp = float(hist["Close"].iloc[-1]) if len(hist) >= 1 else 0.0
+            prev = float(hist["Close"].iloc[-2]) if len(hist) >= 2 else ltp
+            chg = ltp - prev
+            pct = (chg / prev) * 100 if prev else 0.0
+        except Exception:
+            ltp, chg, pct = 0.0, 0.0, 0.0
+        tiles.append({"name": label, "symbol": yf_sym, "ltp": ltp, "chg": chg, "pct": pct})
+    return tiles
+
+
+def resolve_segment_contract(segment: str, symbol_name: str, spot: float, opt_side: str = "CE"):
+    meta = SEGMENT_UNIVERSE[segment][symbol_name]
+    if segment == "Equity (NSE/BSE)":
+        return meta["upstox"], symbol_name, meta["lot"]
+    if segment == "Options (CE / PE)":
+        c = get_opt(symbol_name, spot, opt_side)
+        return (c["instrument_key"], c.get("trading_symbol", symbol_name), int(c.get("lot_size", meta["lot"]))) if c else (meta["upstox"], f"{symbol_name} {opt_side}", meta["lot"])
+    f = get_nearest_future(symbol_name)
+    return (f["instrument_key"], f.get("trading_symbol", symbol_name), int(f.get("lot_size", meta["lot"]))) if f else (meta["upstox"], f"{symbol_name} FUT", meta["lot"])
+
+
+def execute_multi_segment_proxy_order(instrument_token: str, trading_symbol: str, qty: int, side: str, order_type: str = "MARKET", product: str = "I", price: float = 0.0) -> dict:
+    ts = datetime.now(IST).strftime("%H:%M:%S")
+    payload = {"quantity": int(qty), "product": product, "validity": "DAY", "price": float(price) if order_type == "LIMIT" else 0.0, "tag": "QX_MULTI", "instrument_token": instrument_token, "order_type": order_type, "transaction_type": side.upper(), "disclosed_quantity": 0, "trigger_price": 0.0, "is_amo": False}
+    try:
+        oid = _send_proxy_order(payload)
