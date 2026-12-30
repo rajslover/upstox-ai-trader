@@ -164,5 +164,6 @@ def execute_multi_segment_proxy_order(instrument_token: str, trading_symbol: str
     try:
         sl_p = price * 0.985 if side.upper() == "BUY" else price * 1.015
         tgt_p = price * 1.03 if side.upper() == "BUY" else price * 0.97
-        msg = core.place_bracket_order("Live Trading (Real Money)", None, qty, product, instrument_token, trading_symbol, price, sl_p, tgt_p, tag="QX_MULTI")
+        msg = core.place_bracket_order("LIVE", None, qty, product, instrument_token, trading_symbol, price, sl_p, tgt_p, tag="QX_MULTI")
         return {"status": "success", "message": msg}
+    except Exception as e:
