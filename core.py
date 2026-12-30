@@ -182,7 +182,6 @@ def process_telegram_commands():
                 send_telegram("⏹️ QuantX Pro STOPPED!")
             elif cmd == "/kill":
                 emergency_exit_all()
-                    except Exception:
-        pass
+                    except Exception: pass
 
 
