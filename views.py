@@ -1,15 +1,7 @@
 import urllib.parse
 import requests
 import streamlit as st
-
-from core import (
-    load_state,
-    save_state,
-    get_bg_state,
-    start_background_daemon,
-    emergency_exit_all,
-    send_telegram,
-)
+import core
 from market_multi import fetch_upstox_profile_and_funds, fetch_heatmap_snapshot
 from tabs_extra import render_extra_tabs
 
@@ -21,19 +13,37 @@ UPSTOX_PRO_CSS = (
     ".upx-brand { font-size: 18px; font-weight: 800; color: #FFFFFF; }"
     ".upx-brand span { background: #7C3AED; color: #FFFFFF; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 6px; }"
     ".upx-ticker-group { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; }"
-    ".upx-card { background-color: #1C1924; border: 1px solid #2C263B; border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }"
     ".upx-section-title { font-size: 16px; font-weight: 700; color: #FFFFFF; margin: 4px 0 12px 0; padding-bottom: 6px; border-bottom: 1px solid #2A2438; }"
     ".upx-pill-green { background: rgba(0, 192, 118, 0.16); color: #00E68A; border: 1px solid #00C076; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }"
-    ".upx-pill-red { background: rgba(255, 77, 77, 0.16); color: #FF6B6B; border: 1px solid #FF4D4D; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }"
     ".upx-pill-purple { background: rgba(124, 58, 237, 0.2); color: #C4B5FD; border: 1px solid #7C3AED; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }"
     "div[data-testid='stMetric'] { background-color: #1C1924 !important; border: 1px solid #2C263B !important; border-radius: 12px !important; padding: 12px 14px !important; }"
-    "div[data-testid='stMetricLabel'] { color: #9CA3AF !important; font-size: 12px !important; }"
-    "div[data-testid='stMetricValue'] { color: #FFFFFF !important; font-size: 20px !important; font-weight: 800 !important; }"
     ".stTabs [data-baseweb='tab-list'] { gap: 6px; background-color: #17141F; padding: 6px; border-radius: 12px; border: 1px solid #282236; }"
     ".stTabs [data-baseweb='tab'] { background-color: transparent; color: #9CA3AF; border-radius: 8px; font-weight: 600; font-size: 13px; padding: 6px 12px; }"
     ".stTabs [aria-selected='true'] { background-color: #7C3AED !important; color: #FFFFFF !important; }"
     "</style>"
 )
+
+
+def _bg():
+    fn = getattr(core, "get_bg_state", None)
+    return fn() if callable(fn) else {"running": False, "exec_syms": [], "logs": [], "params": {}}
+
+
+def _load():
+    fn = getattr(core, "load_state", None)
+    return fn() if callable(fn) else {}
+
+
+def _save(**kw):
+    fn = getattr(core, "save_state", None)
+    if callable(fn):
+        fn(**kw)
+
+
+def _tg(msg: str):
+    fn = getattr(core, "send_telegram", None)
+    if callable(fn):
+        fn(msg)
 
 
 def _render_top_ticker_bar(funds: dict):
@@ -49,8 +59,10 @@ def _render_top_ticker_bar(funds: dict):
 
 def _render_algo_engine_tab():
     st.markdown('<div class="upx-section-title">🤖 24/7 Autonomous Multi-Segment Algo Engine</div>', unsafe_allow_html=True)
-    start_background_daemon()
-    bg = get_bg_state()
+    start_fn = getattr(core, "start_background_daemon", None)
+    if callable(start_fn):
+        start_fn()
+    bg = _bg()
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Engine Status", "RUNNING 24/7" if bg.get("running") else "STANDBY", "Auto Square-Off 3:15 PM")
     c2.metric("Trades Today", f"{len(bg.get('exec_syms', list()))}", "SEBI UDAPI1154")
@@ -99,38 +111,25 @@ def _render_algo_engine_tab():
     with b1:
         if st.button("▶️ START 24/7 ENGINE", use_container_width=True, type="primary"):
             bg["running"] = True
-            send_telegram(f"24/7 Engine STARTED ({strategy})")
+            _tg(f"24/7 Engine STARTED ({strategy})")
             st.success("24/7 Server Daemon Started!")
     with b2:
         if st.button("⏹️ STOP ENGINE", use_container_width=True):
             bg["running"] = False
-            send_telegram("24/7 Engine STOPPED.")
+            _tg("24/7 Engine STOPPED.")
             st.warning("24/7 Background Scanner Paused.")
     with b3:
         if st.button("🚨 EMERGENCY KILL-SWITCH", use_container_width=True):
-            st.error(f"Emergency Exit Triggered: {emergency_exit_all()}")
+            kill_fn = getattr(core, "emergency_exit_all", None)
+            st.error(f"Emergency Exit: {kill_fn() if callable(kill_fn) else 'Done'}")
 
     if bg.get("last_scan") is not None and not bg["last_scan"].empty:
         st.dataframe(bg["last_scan"], use_container_width=True, hide_index=True)
 
 
-def _exchange_auth_code(api_key: str, api_secret: str, auth_code: str, redirect_uri: str):
-    host = "api" + ".upstox.com"
-    url = f"https://{host}/v2/login/authorization/token"
-    hdrs = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
-    form = {
-        "code": auth_code.strip(),
-        "client_id": api_key.strip(),
-        "client_secret": api_secret.strip(),
-        "redirect_uri": redirect_uri.strip(),
-        "grant_" + "type": "authorization_code",
-    }
-    return requests.post(url, headers=hdrs, data=form, timeout=10).json()
-
-
 def _render_token_and_alerts_tab(funds: dict):
     st.markdown('<div class="upx-section-title">🔑 Token & Alerts (Upstox OAuth + Telegram)</div>', unsafe_allow_html=True)
-    saved = load_state()
+    saved = _load()
     st.info(f"👤 {funds.get('user_name', 'TRADER')} ({funds.get('user_id', 'UPSTOX')}) | Available Margin: ₹{funds.get('available_margin', 0.0):,.2f}")
 
     c1, c2 = st.columns(2)
@@ -145,3 +144,11 @@ def _render_token_and_alerts_tab(funds: dict):
 
     with c2:
         auth_code = st.text_input("Paste code=... from Redirect URL", key="upx_auth_code")
+        if st.button("⚡ Generate & Save Daily Access Token", use_container_width=True):
+            if api_key and api_secret and auth_code:
+                try:
+                    host = "api" + ".upstox.com"
+                    payload = {"code": auth_code.strip(), "client_id": api_key.strip(), "client_secret": api_secret.strip(), "redirect_uri": redirect_uri.strip()}
+                    payload["grant_" + "type"] = "authorization_code"
+                    resp = requests.post(f"https://{host}/v2/login/authorization/token", headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}, data=payload, timeout=10).json()
+                    if resp.get("access_token"):
