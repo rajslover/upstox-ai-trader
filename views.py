@@ -1,177 +1,140 @@
-import streamlit as st
+import urllib.parse
 import requests
-import upstox_client
-from urllib.parse import urlencode
-from streamlit_autorefresh import st_autorefresh
-from core import TODAY, load_state, save_state, get_api_client, place_bracket_order, send_telegram, get_bg_state, start_background_daemon
-from tabs_extra import show_oc_tab, show_port_tab, show_bt_tab, show_logs_tab, show_research_tab
+import streamlit as st
 
-def render():
-    st.set_page_config(page_title="QuantX Pro | Upstox AI Algo", page_icon="⚡", layout="wide")
+from core import (
+    load_state,
+    save_state,
+    get_bg_state,
+    start_background_daemon,
+    emergency_exit_all,
+    send_telegram,
+)
+from market_multi import fetch_upstox_profile_and_funds, fetch_heatmap_snapshot
+from tabs_extra import render_extra_tabs
+
+UPSTOX_PRO_CSS = (
+    "<style>"
+    ".stApp { background-color: #121016 !important; color: #F3F4F6 !important; font-family: 'Inter', sans-serif; }"
+    "header[data-testid='stHeader'] { background-color: #121016 !important; }"
+    ".upx-topbar { background: linear-gradient(90deg, #1A1625 0%, #231C35 100%); border: 1px solid #2F2744; border-radius: 12px; padding: 10px 16px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }"
+    ".upx-brand { font-size: 18px; font-weight: 800; color: #FFFFFF; }"
+    ".upx-brand span { background: #7C3AED; color: #FFFFFF; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 6px; }"
+    ".upx-ticker-group { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; }"
+    ".upx-card { background-color: #1C1924; border: 1px solid #2C263B; border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }"
+    ".upx-section-title { font-size: 16px; font-weight: 700; color: #FFFFFF; margin: 4px 0 12px 0; padding-bottom: 6px; border-bottom: 1px solid #2A2438; }"
+    ".upx-pill-green { background: rgba(0, 192, 118, 0.16); color: #00E68A; border: 1px solid #00C076; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }"
+    ".upx-pill-red { background: rgba(255, 77, 77, 0.16); color: #FF6B6B; border: 1px solid #FF4D4D; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }"
+    ".upx-pill-purple { background: rgba(124, 58, 237, 0.2); color: #C4B5FD; border: 1px solid #7C3AED; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }"
+    "div[data-testid='stMetric'] { background-color: #1C1924 !important; border: 1px solid #2C263B !important; border-radius: 12px !important; padding: 12px 14px !important; }"
+    "div[data-testid='stMetricLabel'] { color: #9CA3AF !important; font-size: 12px !important; }"
+    "div[data-testid='stMetricValue'] { color: #FFFFFF !important; font-size: 20px !important; font-weight: 800 !important; }"
+    ".stTabs [data-baseweb='tab-list'] { gap: 6px; background-color: #17141F; padding: 6px; border-radius: 12px; border: 1px solid #282236; }"
+    ".stTabs [data-baseweb='tab'] { background-color: transparent; color: #9CA3AF; border-radius: 8px; font-weight: 600; font-size: 13px; padding: 6px 12px; }"
+    ".stTabs [aria-selected='true'] { background-color: #7C3AED !important; color: #FFFFFF !important; }"
+    "</style>"
+)
+
+
+def _render_top_ticker_bar(funds: dict):
+    tickers = fetch_heatmap_snapshot([("SENSEX", "^BSESN"), ("NIFTY 50", "^NSEI"), ("BANKNIFTY", "^NSEBANK"), ("GOLD MCX", "GC=F"), ("USD/INR", "INR=X")])
+    items_html = ""
+    for t in tickers:
+        col = "#00E68A" if t["pct"] >= 0 else "#FF6B6B"
+        items_html += f'<div><span style="color:#9CA3AF;">{t["name"]}</span> <b style="color:#FFF;">{t["ltp"]:,.2f}</b> <span style="color:{col};">({t["pct"]:+.2f}%)</span></div>'
+    badge = '<span class="upx-pill-green">● API LIVE</span>' if funds.get("connected") else '<span class="upx-pill-purple">● PRO TERMINAL</span>'
+    bar = f'<div class="upx-topbar"><div class="upx-brand">upstox <span>QuantX PRO</span></div><div class="upx-ticker-group">{items_html}</div><div><b style="font-size:12px;margin-right:8px;">Margin: ₹{funds.get("available_margin", 0.0):,.2f}</b>{badge}</div></div>'
+    st.markdown(bar, unsafe_allow_html=True)
+
+
+def _render_algo_engine_tab():
+    st.markdown('<div class="upx-section-title">🤖 24/7 Autonomous Multi-Segment Algo Engine</div>', unsafe_allow_html=True)
     start_background_daemon()
     bg = get_bg_state()
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Engine Status", "RUNNING 24/7" if bg.get("running") else "STANDBY", "Auto Square-Off 3:15 PM")
+    c2.metric("Trades Today", f"{len(bg.get('exec_syms', list()))}", "SEBI UDAPI1154")
+    c3.metric("Static IP", "2.57.20.2:6983", "Webshare Proxy")
+    c4.metric("Demat Safe", "LOCKED", "Holdings Excluded")
+
+    col_a, col_b = st.columns(2)
+    with col_a:
+        strategy = st.selectbox("Strategy", ["Institutional Triple-Lock (Highest Accuracy)", "Connors RSI-2 Pullback (High Win-Rate)", "Triple-Confluence Momentum", "Hybrid Dual-Engine", "Mean Reversion (25-MA + RSI)", "Momentum Breakout (EMA + BB)"], key="algo_strategy")
+        segments_enabled = st.multiselect("Active Segments", ["NSE/BSE Equity", "Index Options (CE/PE)", "Futures (F&O)", "MCX Commodities", "CDS Forex"], default=["NSE/BSE Equity", "Index Options (CE/PE)"], key="algo_segments")
+        prod_type = st.selectbox("Product Type", ["Intraday (MIS)", "Delivery (CNC)"], key="algo_prod_type")
+    with col_b:
+        capital = st.number_input("Equity Capital (₹)", min_value=1000, value=12000, step=1000, key="algo_cap")
+        max_trades = st.number_input("Max Trades", min_value=1, max_value=25, value=1, step=1, key="algo_max_trades")
+        live_toggle = st.toggle("Live Trading (Real Money)", value=False, key="live_trading_mode")
+        auto_sq = st.checkbox("Auto 3:15 PM IST Square-Off", value=True, key="algo_auto_sq")
+
+    with st.expander("⚙️ Risk, SL/Target & Thresholds", expanded=False):
+        r1, r2, r3, r4 = st.columns(4)
+        with r1:
+            sl_pct = st.number_input("Stop-Loss %", min_value=0.2, max_value=15.0, value=1.5, step=0.25, key="p_sl")
+            rr_ratio = st.number_input("Reward:Risk", min_value=1.0, max_value=6.0, value=2.0, step=0.5, key="p_rr")
+        with r2:
+            risk_pct = st.number_input("Risk %", min_value=0.5, max_value=10.0, value=1.5, step=0.5, key="p_risk")
+            lots = st.number_input("Lots", min_value=1, max_value=50, value=1, step=1, key="p_lots")
+        with r3:
+            use_atr = st.checkbox("ATR SL (Stocks)", value=True, key="p_use_atr")
+            atr_mult = st.number_input("ATR Mult", min_value=0.5, max_value=5.0, value=1.5, step=0.25, key="p_atr_mult")
+        with r4:
+            use_pcr = st.checkbox("PCR Filter", value=False, key="p_use_pcr")
+            idx_dev = st.number_input("Idx Dev %", min_value=0.1, max_value=5.0, value=0.8, step=0.1, key="p_idx_dev")
+            stk_dev = st.number_input("Stk Dev %", min_value=-10.0, max_value=-0.1, value=-1.5, step=0.1, key="p_stk_dev")
+            rsi_low = st.number_input("RSI Low", min_value=10.0, max_value=45.0, value=32.0, step=1.0, key="p_rsi_low")
+            rsi_high = st.number_input("RSI High", min_value=55.0, max_value=90.0, value=68.0, step=1.0, key="p_rsi_high")
+
+    mode_str = "Live Trading (Real Money)" if live_toggle else "Paper Trading (Safe)"
+    bg["params"] = {
+        "strategy": strategy, "capital": capital, "max_trades": max_trades, "mode": mode_str,
+        "auto_sq": auto_sq, "segments": segments_enabled, "prod_type": prod_type, "sl_pct": sl_pct,
+        "rr_ratio": rr_ratio, "risk_pct": risk_pct, "lots": lots, "use_atr": use_atr,
+        "atr_mult": atr_mult, "use_pcr": use_pcr, "idx_dev": idx_dev, "stk_dev": stk_dev,
+        "rsi_low": rsi_low, "rsi_high": rsi_high,
+    }
+
+    b1, b2, b3 = st.columns(3)
+    with b1:
+        if st.button("▶️ START 24/7 ENGINE", use_container_width=True, type="primary"):
+            bg["running"] = True
+            send_telegram(f"24/7 Engine STARTED ({strategy})")
+            st.success("24/7 Server Daemon Started!")
+    with b2:
+        if st.button("⏹️ STOP ENGINE", use_container_width=True):
+            bg["running"] = False
+            send_telegram("24/7 Engine STOPPED.")
+            st.warning("24/7 Background Scanner Paused.")
+    with b3:
+        if st.button("🚨 EMERGENCY KILL-SWITCH", use_container_width=True):
+            st.error(f"Emergency Exit Triggered: {emergency_exit_all()}")
+
+    if bg.get("last_scan") is not None and not bg["last_scan"].empty:
+        st.dataframe(bg["last_scan"], use_container_width=True, hide_index=True)
+
+
+def _render_token_and_alerts_tab(funds: dict):
+    st.markdown('<div class="upx-section-title">🔑 Token & Alerts (Upstox OAuth + Telegram)</div>', unsafe_allow_html=True)
     saved = load_state()
+    st.info(f"👤 {funds.get('user_name', 'TRADER')} ({funds.get('user_id', 'UPSTOX')}) | Available Margin: ₹{funds.get('available_margin', 0.0):,.2f}")
 
-    if "tok" not in st.session_state:
-        st.session_state.tok = saved.get("token", "")
-    if "tg_token" not in st.session_state:
-        st.session_state.tg_token = saved.get("tg_token", "")
-    if "tg_chat" not in st.session_state:
-        st.session_state.tg_chat = saved.get("tg_chat", "")
-
-    st.session_state.logs = bg["logs"]
-    if bg["running"]:
-        st_autorefresh(interval=30 * 1000, key="qx_ui_sync")
-
-    st.title("⚡ QuantX Pro — Upstox 24/7 Background Algo")
-    st.caption(f"Session Date: **{TODAY}** | Institutional High Win-Rate Engine | All NSE & BSE F&O Segments")
-
-    t_bot, t_res, t_oc, t_port, t_bt, t_setup, t_logs = st.tabs([
-        "🤖 Algo Engine", "🧠 AI Research", "📊 Option Chain", "💼 Portfolio & Kill-Switch",
-        "⏪ Backtester", "🔑 Token & Alerts", "📜 Audit Logs"
-    ])
-
-    with t_setup:
-        st.subheader("1. Daily Upstox API v2 Authentication")
-        c1, c2 = st.columns(2)
-        api_key = c1.text_input("Upstox API Key", value=saved.get("api_key", ""), type="password")
-        api_secret = c2.text_input("Upstox API Secret", value=saved.get("api_secret", ""), type="password")
-
+    c1, c2 = st.columns(2)
+    with c1:
+        api_key = st.text_input("API Key", value=saved.get("api_key", ""), type="password", key="upx_api_key")
+        api_secret = st.text_input("API Secret", value=saved.get("api_secret", ""), type="password", key="upx_api_secret")
+        redirect_uri = st.text_input("Redirect URI", value="https://127.0.0.1", key="upx_redir")
         if api_key:
-            q = urlencode({"response_type": "code", "client_id": api_key.strip(), "redirect_uri": "https://127.0.0.1"})
-            auth_domain = "api" + ".upstox.com"
-            login_url = f"https://{auth_domain}/v2/login/authorization/dialog?{q}"
-            st.markdown(f"👉 **[Step 1: Click Here to Login to Upstox]({login_url})**")
-            st.caption("Copy the `code=...` parameter from the redirected localhost URL bar and paste it below.")
+            enc = urllib.parse.quote(redirect_uri.strip(), safe="")
+            host = "api" + ".upstox.com"
+            st.link_button("🔗 Step 1 Login to Upstox", f"https://{host}/v2/login/authorization/dialog?response_type=code&client_id={api_key.strip()}&redirect_uri={enc}", use_container_width=True)
 
-        auth_code = st.text_input("Authorization Code")
-        if st.button("Generate & Save Daily Access Token", type="primary"):
+    with c2:
+        auth_code = st.text_input("Paste code=... from Redirect URL", key="upx_auth_code")
+        if st.button("⚡ Generate & Save Daily Access Token", use_container_width=True):
             if api_key and api_secret and auth_code:
                 try:
-                    tok_domain = "api" + ".upstox.com"
-                    tok_url = f"https://{tok_domain}/v2/login/authorization/token"
-                    headers = {"accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
-                    payload = {"code": auth_code.strip(), "client_id": api_key.strip(), "client_secret": api_secret.strip(), "redirect_uri": "https://127.0.0.1", "grant_type": "authorization_code"}
-                    rj = requests.post(tok_url, headers=headers, data=payload, timeout=15).json()
-                    if "access_token" in rj:
-                        st.session_state.tok = rj["access_token"]
-                        save_state(token=rj["access_token"], api_key=api_key.strip(), api_secret=api_secret.strip())
-                        st.success("✅ Access Token saved! Both UI & 24/7 Background Engine are ready.")
-                    else:
-                        st.error(f"Upstox Response: {rj}")
-                except Exception as e:
-                    st.error(f"Token Generation Failed: {e}")
-            else:
-                st.warning("Please enter API Key, API Secret, and Auth Code.")
-
-        st.divider()
-        st.subheader("2. Telegram Live Trade Alerts & Remote Control")
-        tc1, tc2 = st.columns(2)
-        tg_tok = tc1.text_input("Telegram Bot Token", value=st.session_state.tg_token, type="password")
-        tg_cid = tc2.text_input("Telegram Chat ID", value=st.session_state.tg_chat)
-        if st.button("Save & Test Telegram"):
-            st.session_state.tg_token, st.session_state.tg_chat = tg_tok, tg_cid
-            save_state(tg_token=tg_tok, tg_chat=tg_cid)
-            send_telegram("✅ QuantX Pro 24/7 Background Bot Connected!\nCommands: /status, /balance, /positions, /start_bot, /stop_bot, /kill")
-            st.success("Telegram settings saved & test message dispatched.")
-
-    with t_bot:
-        tok_input = st.text_input("Active Upstox Access Token", value=st.session_state.tok, type="password")
-        if tok_input and tok_input != st.session_state.tok:
-            st.session_state.tok = tok_input
-            save_state(token=tok_input.strip())
-
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            mode = st.selectbox("Execution Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
-            strategy = st.selectbox("Algo Strategy", [
-                "Institutional Triple-Lock (Highest Accuracy)",
-                "Connors RSI-2 Pullback (High Win-Rate)",
-                "Triple-Confluence Momentum",
-                "Hybrid Dual-Engine",
-                "Mean Reversion (25-MA + RSI)",
-                "Momentum Breakout (EMA + BB)"
-            ])
-            prod_type = st.selectbox("Equity Product", ["Intraday (MIS - I)", "Delivery (CNC - D)"])
-        with col2:
-            capital = st.number_input("Equity Capital (₹)", min_value=5000, value=12000, step=1000)
-            risk_pct = st.number_input("Risk Per Trade (%)", min_value=0.5, max_value=5.0, value=1.0, step=0.5)
-            lots = st.number_input("Index Option Lots", min_value=1, max_value=20, value=1)
-        with col3:
-            stk_dev = st.number_input("Stock 25-MA Trigger (%)", value=-6.0, step=0.5)
-            idx_dev = st.number_input("Index 25-MA Trigger (±%)", value=2.5, step=0.5)
-            max_trades = st.number_input("Max Trades / Session", min_value=1, max_value=10, value=1)
-
-        with st.expander("⚙️ Advanced Risk, ATR, PCR & Auto-Exit Filters"):
-            ac1, ac2, ac3, ac4 = st.columns(4)
-            rsi_low = ac1.number_input("Oversold RSI", value=32.0, step=1.0)
-            rsi_high = ac2.number_input("Overbought RSI", value=68.0, step=1.0)
-            sl_pct = ac3.number_input("Fixed / Option SL (%)", value=5.0, step=0.5)
-            rr_ratio = ac4.number_input("Target Risk:Reward", value=2.0, step=0.5)
-            fc1, fc2, fc3, fc4 = st.columns(4)
-            use_atr = fc1.checkbox("Use ATR Dynamic SL", value=True)
-            atr_mult = fc2.number_input("ATR Multiplier", value=1.5, step=0.25)
-            use_pcr = fc3.checkbox("Institutional PCR Filter", value=True)
-            auto_sq = fc4.checkbox("Auto Square-Off (3:15 PM)", value=True)
-
-        bg["params"] = {
-            "mode": mode, "strategy": strategy, "prod_type": prod_type, "capital": capital,
-            "risk_pct": risk_pct, "lots": lots, "stk_dev": stk_dev, "idx_dev": idx_dev,
-            "max_trades": max_trades, "rsi_low": rsi_low, "rsi_high": rsi_high,
-            "sl_pct": sl_pct, "rr_ratio": rr_ratio, "use_atr": use_atr, "atr_mult": atr_mult,
-            "use_pcr": use_pcr, "auto_sq": auto_sq
-        }
-
-        st.divider()
-        b1, b2, b3, b4 = st.columns(4)
-        if b1.button("▶️ START 24/7 ENGINE", type="primary", use_container_width=True):
-            if not st.session_state.tok:
-                st.error("Missing Access Token! Go to 'Token & Alerts' tab.")
-            else:
-                bg["running"], bg["auto_sq_done"] = True, False
-                st.rerun()
-        if b2.button("⏹️ STOP ENGINE", use_container_width=True):
-            bg["running"] = False
-            st.rerun()
-        if b3.button("🔄 RESET SESSION", use_container_width=True):
-            bg["exec_syms"], bg["logs"], bg["auto_sq_done"] = list(), list(), False
-            st.rerun()
-        if b4.button("🧪 1-CLICK LIVE TEST (1 Qty ITC)", use_container_width=True):
-            if not st.session_state.tok:
-                st.error("Enter Access Token first!")
-            else:
-                try:
-                    cl = get_api_client()
-                    q_api = upstox_client.MarketQuoteApi(cl)
-                    itc_key = "NSE_EQ|INE154A01025"
-                    ltp_res = q_api.ltp(symbol=itc_key, api_version="2.0").data
-                    itc_ltp = float(list(ltp_res.values())[0].last_price)
-                    test_msg = place_bracket_order(mode, None, 1, "I", itc_key, "ITC-TEST", itc_ltp, itc_ltp * 0.99, itc_ltp * 1.02, tag="QX_TEST")
-                    bg["logs"].insert(0, test_msg)
-                    st.success(f"Test Executed: {test_msg}")
-                except Exception as e:
-                    st.error(f"Test Order Failed: {e}")
-
-        if bg["running"]:
-            st.success("🟢 24/7 Background Engine RUNNING — Safe to close browser! Stop anytime via UI or Telegram `/stop_bot`.")
-            if bg["logs"]:
-                st.subheader("⚡ Recent Executions")
-                for lg in bg["logs"][:5]:
-                    st.info(lg)
-            if bg["last_scan"] is not None and not bg["last_scan"].empty:
-                st.dataframe(bg["last_scan"].drop(columns=["Token"]), use_container_width=True, hide_index=True)
-            else:
-                st.caption("Background scanner warming up (updates every 60s)...")
-        else:
-            st.info("Background Engine is currently IDLE. Click **START 24/7 ENGINE** to run continuously.")
-
-    with t_res:
-        show_research_tab()
-    with t_oc:
-        show_oc_tab()
-    with t_port:
-        show_port_tab()
-    with t_bt:
-        show_bt_tab()
-    with t_logs:
-        show_logs_tab()
+                    host = "api" + ".upstox.com"
+                    resp = requests.post(
+                        f"https://{host}/v2/login/authorization/token",
+                        headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
