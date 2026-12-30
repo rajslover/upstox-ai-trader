@@ -52,6 +52,11 @@ def send_telegram(msg: str):
 def get_api_client(access_token: str = None):
     cfg = upstox_client.Configuration()
     cfg.access_token = (access_token or st.session_state.get("tok", "")).strip()
+    cfg.proxy = "http://ktqmcsme:se2y5l4tybos@2.57.20.2:6983"
+    return upstox_client.ApiClient(cfg)
+
+    cfg = upstox_client.Configuration()
+    cfg.access_token = (access_token or st.session_state.get("tok", "")).strip()
     return upstox_client.ApiClient(cfg)
 
 @st.cache_data(ttl=3600, show_spinner="Downloading NSE F&O Master...")
