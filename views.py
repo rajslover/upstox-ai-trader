@@ -3,10 +3,7 @@ import requests
 import upstox_client
 from urllib.parse import urlencode
 from streamlit_autorefresh import st_autorefresh
-from core import (
-    TODAY, load_state, save_state, get_api_client,
-    place_bracket_order, send_telegram, get_bg_state, start_background_daemon
-)
+from core import TODAY, load_state, save_state, get_api_client, place_bracket_order, send_telegram, get_bg_state, start_background_daemon
 from tabs_extra import show_oc_tab, show_port_tab, show_bt_tab, show_logs_tab, show_research_tab
 
 def render():
@@ -27,7 +24,7 @@ def render():
         st_autorefresh(interval=30 * 1000, key="qx_ui_sync")
 
     st.title("⚡ QuantX Pro — Upstox 24/7 Background Algo")
-    st.caption(f"Session Date: **{TODAY}** | Background Daemon Active | All NSE & BSE F&O Segments")
+    st.caption(f"Session Date: **{TODAY}** | Institutional High Win-Rate Engine | All NSE & BSE F&O Segments")
 
     t_bot, t_res, t_oc, t_port, t_bt, t_setup, t_logs = st.tabs([
         "🤖 Algo Engine", "🧠 AI Research", "📊 Option Chain", "💼 Portfolio & Kill-Switch",
@@ -87,7 +84,14 @@ def render():
         col1, col2, col3 = st.columns(3)
         with col1:
             mode = st.selectbox("Execution Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
-            strategy = st.selectbox("Algo Strategy", ["Hybrid Dual-Engine", "Mean Reversion (25-MA + RSI)", "Momentum Breakout (EMA + BB)"])
+            strategy = st.selectbox("Algo Strategy", [
+                "Institutional Triple-Lock (Highest Accuracy)",
+                "Connors RSI-2 Pullback (High Win-Rate)",
+                "Triple-Confluence Momentum",
+                "Hybrid Dual-Engine",
+                "Mean Reversion (25-MA + RSI)",
+                "Momentum Breakout (EMA + BB)"
+            ])
             prod_type = st.selectbox("Equity Product", ["Intraday (MIS - I)", "Delivery (CNC - D)"])
         with col2:
             capital = st.number_input("Equity Capital (₹)", min_value=5000, value=12000, step=1000)
@@ -130,7 +134,7 @@ def render():
             bg["running"] = False
             st.rerun()
         if b3.button("🔄 RESET SESSION", use_container_width=True):
-            bg["exec_syms"], bg["logs"], bg["auto_sq_done"] = [], [], False
+            bg["exec_syms"], bg["logs"], bg["auto_sq_done"] = list(), list(), False
             st.rerun()
         if b4.button("🧪 1-CLICK LIVE TEST (1 Qty ITC)", use_container_width=True):
             if not st.session_state.tok:
@@ -171,4 +175,3 @@ def render():
         show_bt_tab()
     with t_logs:
         show_logs_tab()
-# EOF
