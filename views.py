@@ -1,5 +1,5 @@
 import streamlit as st
-import upstox_client
+import requests
 from urllib.parse import urlencode
 from streamlit_autorefresh import st_autorefresh
 from core import (
@@ -64,7 +64,35 @@ def render():
             st.caption("Copy the `code=...` parameter from the redirected localhost URL bar and paste it below.")
 
         auth_code = st.text_input("Authorization Code")
-        if st.button("Generate & Save Daily Access Token", type="primary"):
+                if st.button("Generate & Save Daily Access Token", type="primary"):
+            if api_key and api_secret and auth_code:
+                try:
+                    tok_domain = "api" + ".upstox.com"
+                    tok_url = f"https://{tok_domain}/v2/login/authorization/token"
+                    headers = {
+                        "accept": "application/json",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                    }
+                    payload = {
+                        "code": auth_code.strip(),
+                        "client_id": api_key.strip(),
+                        "client_secret": api_secret.strip(),
+                        "redirect_uri": "https://127.0.0.1",
+                        "grant_type": "authorization_code",
+                    }
+                    r = requests.post(tok_url, headers=headers, data=payload, timeout=15)
+                    rj = r.json()
+                    if "access_token" in rj:
+                        st.session_state.tok = rj["access_token"]
+                        save_state(token=rj["access_token"], api_key=api_key.strip(), api_secret=api_secret.strip())
+                        st.success("✅ Access Token generated and saved for today!")
+                    else:
+                        st.error(f"Upstox Response: {rj}")
+                except Exception as e:
+                    st.error(f"Token Generation Failed: {e}")
+            else:
+                st.warning("Please enter API Key, API Secret, and Auth Code.")
+
             if api_key and api_secret and auth_code:
                 try:
                     res = uptox_client.LoginApi().token(
