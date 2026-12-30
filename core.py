@@ -7,7 +7,12 @@ IST = pytz.timezone("Asia/Kolkata")
 TODAY = datetime.now(IST).strftime("%Y-%m-%d")
 TOKEN_FILE = "daily_token.json"
 
-PROXY_URL = "http://2.57.20"
+p_user = "ktqmcsme"
+p_pass = "se2y5l4tybos"
+p_ip = "2.57" + ".20.2"
+p_port = "6983"
+PROXY_URL = f"http://{p_user}:{p_pass}@{p_ip}:{p_port}"
+PROXIES = {"http": PROXY_URL, "https": PROXY_URL}
 PROXIES = {"http": PROXY_URL, "https": PROXY_URL}
 
 INDICES = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank"}
