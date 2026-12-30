@@ -65,11 +65,8 @@ def send_telegram(msg: str):
     chat_id = st.session_state.get("tg_chat") or st_data.get("tg_chat")
     if bot_tok and chat_id:
         try:
-            tg_host = "api.telegram.org"
-            url = f"https://{tg_host}/bot{bot_tok.strip()}/sendMessage"
-
-
-
+            tg_domain = "api.telegram.org"
+            url = f"https://{tg_domain}/bot{bot_tok.strip()}/sendMessage"
             requests.post(url, json={"chat_id": chat_id.strip(), "text": f"🤖 QuantX Pro:\n{msg}"}, timeout=5)
         except Exception:
             pass
@@ -82,7 +79,9 @@ def get_api_client(access_token: str = None):
 
 @st.cache_data(ttl=3600, show_spinner="Downloading NSE F&O Master...")
 def cached_fo():
-    url = "https://upstox.com"
+    fo_domain = "https://upstox.com"
+    fo_path = "/market-quote/instruments/exchange/NSE.json.gz"
+    url = f"https://{fo_domain}{fo_path}"
     resp = requests.get(url, timeout=25)
     raw = json.loads(gzip.decompress(resp.content))
     return [
