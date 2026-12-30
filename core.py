@@ -51,6 +51,21 @@ STOCKS = {
     "VEDL": "NSE_EQ|INE205A01025",
 }
 
+MCX_COMMODITIES = {
+    "GOLD (MCX)": "MCX_FO|GOLD",
+    "SILVER (MCX)": "MCX_FO|SILVER",
+    "CRUDE OIL (MCX)": "MCX_FO|CRUDEOIL",
+    "NATURAL GAS (MCX)": "MCX_FO|NATURALGAS",
+    "COPPER (MCX)": "MCX_FO|COPPER",
+}
+
+FOREX_PAIRS = {
+    "USD/INR": "NCD_FO|USDINR",
+    "EUR/INR": "NCD_FO|EURINR",
+    "GBP/INR": "NCD_FO|GBPINR",
+    "JPY/INR": "NCD_FO|JPYINR",
+}
+
 
 @st.cache_resource
 def get_bg_state():
@@ -321,12 +336,3 @@ def emergency_exit_all():
             or list()
         )
         for p in pos:
-            net_qty = int(p.get("quantity", 0))
-            if net_qty != 0:
-                side = "SELL" if net_qty > 0 else "BUY"
-                oid = _send_proxy_order(
-                    {
-                        "quantity": abs(net_qty),
-                        "product": p["product"],
-                        "validity": "DAY",
-                        "price": 0.0,
