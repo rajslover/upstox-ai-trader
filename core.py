@@ -1,4 +1,4 @@
-import os, gzip, json, requests, pytz
+import os, gzip, json, time, requests, pytz
 import streamlit as st
 import upstox_client
 from datetime import datetime
@@ -99,16 +99,16 @@ def get_opt(underlying: str, spot: float, opt_type: str):
 
 def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_price, tgt_price, tag="QX"):
     ts = datetime.now(IST).strftime("%H:%M:%S")
-    entry_limit, sl_trigger, sl_limit, tgt_limit = round(ltp * 1.002, 1), round(sl_price, 1), round(sl_price * 0.995, 1), round(tgt_price, 1)
+    sl_trigger, sl_limit = round(sl_price, 1), round(sl_price * 0.995, 1)
     if mode == "Paper Trading (Safe)":
-        log = f"[{ts}] [PAPER] BUY {symbol} ({qty} Qty) | Limit: ₹{entry_limit} | SL: ₹{sl_trigger} | Target: ₹{tgt_limit}"
+        log = f"[{ts}] [PAPER] BUY {symbol} ({qty} Qty) @ ₹{ltp} | SL: ₹{sl_trigger} | Tgt: ₹{round(tgt_price, 1)}"
         send_telegram(log)
         return log
     base = {"quantity": int(qty), "product": prod, "validity": "DAY", "instrument_token": inst_key, "disclosed_quantity": 0, "is_amo": False}
-    id_ent = _send_proxy_order({**base, "price": entry_limit, "tag": f"{tag}_ENT", "order_type": "LIMIT", "transaction_type": "BUY", "trigger_price": 0.0})
+    id_ent = _send_proxy_order({**base, "price": 0.0, "tag": f"{tag}_ENT", "order_type": "MARKET", "transaction_type": "BUY", "trigger_price": 0.0})
+    time.sleep(1.5)
     id_sl = _send_proxy_order({**base, "price": sl_limit, "tag": f"{tag}_SL", "order_type": "SL", "transaction_type": "SELL", "trigger_price": sl_trigger})
-    id_tgt = _send_proxy_order({**base, "price": tgt_limit, "tag": f"{tag}_TGT", "order_type": "LIMIT", "transaction_type": "SELL", "trigger_price": 0.0})
-    log = f"[{ts}] [LIVE] BUY {symbol} ({qty} Qty) @ ₹{entry_limit} | IDs -> Ent:{id_ent} | SL:{id_sl} | Tgt:{id_tgt}"
+    log = f"[{ts}] [LIVE] BUY {symbol} ({qty} Qty) @ MKT | IDs -> Ent:{id_ent} | SL:{id_sl} | Tgt:₹{round(tgt_price, 1)}"
     send_telegram(log)
     return log
 
@@ -125,6 +125,7 @@ def emergency_exit_all():
                 actions.append(f"Cancelled Order {oid} ({o.get('trading_symbol')})")
     except Exception as e:
         actions.append(f"Cancel Book Error: {e}")
+    time.sleep(1.0)
     try:
         pos = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or []
         for p in pos:
@@ -182,4 +183,5 @@ def process_telegram_commands():
                 send_telegram("⏹️ QuantX Pro STOPPED!")
             elif cmd == "/kill":
                 emergency_exit_all()
-    except Exception:pass
+    except Exception: pass
+# EOF
