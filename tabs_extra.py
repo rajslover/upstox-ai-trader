@@ -1,182 +1,197 @@
-import requests
-import streamlit as st
 import pandas as pd
-import upstox_client
-from core import get_api_client, emergency_exit_all, STOCKS, INDICES, get_bg_state
-from optchain import get_fo_underlyings, get_option_chain_data
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import plotly.express as px
+import streamlit as st
+
+from core import INDICES, STOCKS, emergency_exit_all, get_bg_state
 from scanner import run_backtest
-from research import get_seasonality_matrix, get_weekday_seasonality, compare_stocks_fundamentals, resolve_nse_equity_key
+from market_multi import (
+    SEGMENT_UNIVERSE,
+    SECTOR_HEATMAP_TILES,
+    fetch_ohlcv_with_indicators,
+    compute_ai_prediction,
+    fetch_heatmap_snapshot,
+    fetch_upstox_orders_positions_holdings,
+    resolve_segment_contract,
+    execute_multi_segment_proxy_order,
+)
 
-def show_research_tab():
-    st.subheader("🧠 AI Deep Stock Research & Watchlist Bridge")
-    if not st.session_state.get("tok"):
-        st.warning("Please configure your Upstox Access Token first.")
+
+def render_pro_chart_and_ai(access_token: str, live_mode: bool):
+    st.markdown('<div class="upx-section-title">📈 Pro Terminal Chart & AI Prediction Engine</div>', unsafe_allow_html=True)
+
+    c1, c2, c3, c4 = st.columns([1.3, 1.3, 0.9, 1.5])
+    with c1:
+        segment = st.selectbox("Market Segment", list(SEGMENT_UNIVERSE.keys()), key="chart_seg")
+    with c2:
+        symbol_name = st.selectbox("Instrument / Contract", list(SEGMENT_UNIVERSE[segment].keys()), key="chart_sym")
+    with c3:
+        timeframe = st.selectbox("Timeframe", ["5m", "15m", "1h", "1d"], index=1, key="chart_tf")
+    with c4:
+        period_map = {"5m": "5d", "15m": "10d", "1h": "1mo", "1d": "1y"}
+        df = fetch_ohlcv_with_indicators(
+            SEGMENT_UNIVERSE[segment][symbol_name]["yf"],
+            period=period_map[timeframe],
+            interval=timeframe,
+        )
+        ai = compute_ai_prediction(df)
+        badge_cls = "upx-pill-purple"
+        if "BUY" in ai["direction"] or "BULL" in ai["direction"]:
+            badge_cls = "upx-pill-green"
+        elif "SELL" in ai["direction"] or "BEAR" in ai["direction"]:
+            badge_cls = "upx-pill-red"
+        st.markdown(
+            f'<div style="padding-top:26px;"><span class="{badge_cls}">🤖 AI: {ai["direction"]} ({ai["confidence"]}%)</span></div>',
+            unsafe_allow_html=True,
+        )
+
+    if df.empty:
+        st.warning("Live feed temporarily unavailable for this contract. Try another timeframe or symbol.")
         return
-    bg = get_bg_state()
-    if "custom_stocks" not in bg:
-        bg["custom_stocks"] = {}
-    universe = {**INDICES, **STOCKS, **bg["custom_stocks"]}
-    r_tab1, r_tab2, r_tab3 = st.tabs(["📆 Weekly Edge & Watchlist", "📅 5-Year Monthly Seasonality", "⚖️ Fundamental Comparison"])
 
-    with r_tab1:
-        w1, w2 = st.columns([2, 1])
-        w_sym = w1.selectbox("Select Preset Index or Stock", list(universe.keys()), key="wk_sym")
-        custom_w = w2.text_input("Or Type Custom NSE Stock (e.g. HAL, IRCTC)", key="cust_w").strip().upper()
-        active_sym = custom_w if custom_w else w_sym
-        c_btn1, c_btn2 = st.columns(2)
-        if c_btn1.button("📆 Analyze Mon–Fri Pattern", type="primary", use_container_width=True):
-            with st.spinner(f"Analyzing weekday edge for {active_sym}..."):
-                try:
-                    t_key = resolve_nse_equity_key(custom_w) if custom_w else universe[w_sym]
-                    if not t_key:
-                        st.error(f"Could not find NSE equity instrument for '{custom_w}'.")
-                    else:
-                        wk_df = get_weekday_seasonality(t_key)
-                        if wk_df.empty:
-                            st.info("Insufficient historical data.")
-                        else:
-                            thu_row = wk_df[wk_df["Weekday"] == "Thursday"]
-                            if not thu_row.empty:
-                                r = thu_row.iloc[0]
-                                st.success(f"🎯 **Thursday Live Edge ({active_sym}):** Win Rate **{r['Win Rate (%)']}%** | Avg Move **{r['Avg Move (%)']}%** | Bias: **{r['Day Bias']}**")
-                            st.dataframe(wk_df, use_container_width=True, hide_index=True)
-                except Exception as e:
-                    st.error(f"Weekday Pattern Error: {e}")
+    last_row = df.iloc[-1]
+    prev_row = df.iloc[-2] if len(df) > 1 else last_row
+    ltp = float(last_row["Close"])
+    chg = ltp - float(prev_row["Close"])
+    pct = (chg / float(prev_row["Close"])) * 100 if float(prev_row["Close"]) else 0.0
+    color_hex = "#00C076" if chg >= 0 else "#FF4D4D"
 
-        if c_btn2.button(f"➕ Add '{active_sym}' to Live Algo Scanner", use_container_width=True):
-            if custom_w:
-                t_key = resolve_nse_equity_key(custom_w)
-                if t_key:
-                    bg["custom_stocks"][custom_w] = t_key
-                    st.success(f"✅ '{custom_w}' added to 24/7 Live Algo Scanner Watchlist!")
+    opt_side = "CE" if ("BUY" in ai["direction"] or "BULL" in ai["direction"]) else "PE"
+    inst_token, resolved_symbol, resolved_lot = resolve_segment_contract(segment, symbol_name, ltp, opt_side)
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric(f"{symbol_name} Spot", f"₹{ltp:,.2f}", f"{chg:+.2f} ({pct:+.2f}%)")
+    m2.metric("AI Target", f"₹{ai['target_price']:,.2f}", f"{ai['expected_move_pct']:+.2f}%")
+    m3.metric("AI Stop-Loss", f"₹{ai['stop_loss']:,.2f}", ai["regime"])
+    m4.metric("RSI-14 / RSI-2", f"{last_row['RSI_14']:.1f} / {last_row['RSI_2']:.1f}", "Momentum")
+    m5.metric("Resolved Lot", f"{resolved_lot}", resolved_symbol[:18])
+
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.74, 0.26])
+    fig.add_trace(
+        go.Candlestick(
+            x=df["Timestamp"],
+            open=df["Open"],
+            high=df["High"],
+            low=df["Low"],
+            close=df["Close"],
+            increasing_line_color="#00C076",
+            decreasing_line_color="#FF4D4D",
+            name="Price",
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(go.Scatter(x=df["Timestamp"], y=df["EMA_9"], line=dict(color="#A78BFA", width=1.4), name="EMA 9"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df["Timestamp"], y=df["EMA_21"], line=dict(color="#F59E0B", width=1.4), name="EMA 21"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df["Timestamp"], y=df["EMA_200"], line=dict(color="#38BDF8", width=1.8), name="EMA 200"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df["Timestamp"], y=df["RSI_14"], line=dict(color="#7C3AED", width=1.6), name="RSI 14"), row=2, col=1)
+    fig.add_hline(y=70, line_dash="dash", line_color="#FF4D4D", row=2, col=1)
+    fig.add_hline(y=30, line_dash="dash", line_color="#00C076", row=2, col=1)
+
+    fig.update_layout(
+        height=480,
+        margin=dict(l=10, r=10, t=20, b=10),
+        paper_bgcolor="#121016",
+        plot_bgcolor="#17141F",
+        font=dict(color="#E5E7EB", size=11),
+        xaxis_rangeslider_visible=False,
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1),
+    )
+    fig.update_xaxes(gridcolor="#262133", showgrid=True)
+    fig.update_yaxes(gridcolor="#262133", showgrid=True)
+    st.plotly_chart(fig, use_container_width=True)
+
+    left_ai, right_exec = st.columns([1.15, 1.0])
+    with left_ai:
+        st.markdown('<div class="upx-card">', unsafe_allow_html=True)
+        st.markdown(f"**🧠 QuantX AI Signal Breakdown — <span style='color:{color_hex};'>{ai['direction']}</span>**", unsafe_allow_html=True)
+        for f in ai["factors"]:
+            st.markdown(f"• {f}")
+        st.caption(f"Resolved Upstox Contract: `{resolved_symbol}` (`{inst_token}`)")
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    with right_exec:
+        st.markdown('<div class="upx-card">', unsafe_allow_html=True)
+        st.markdown("**⚡ Multi-Segment Order Ticket (Routed via Static IP Proxy)**")
+        o1, o2, o3 = st.columns(3)
+        with o1:
+            qty = st.number_input("Qty / Lots", min_value=1, value=resolved_lot, step=resolved_lot, key="quick_qty")
+        with o2:
+            prod = st.selectbox("Product", ["I (Intraday)", "D (Delivery/NRML)"], key="quick_prod")
+        with o3:
+            otype = st.selectbox("Type", ["MARKET", "LIMIT"], key="quick_otype")
+
+        if segment == "Options (CE / PE)":
+            chosen_opt = st.radio("Option Leg", ["CE", "PE"], index=0 if opt_side == "CE" else 1, horizontal=True, key="opt_leg_pick")
+            inst_token, resolved_symbol, _ = resolve_segment_contract(segment, symbol_name, ltp, chosen_opt)
+
+        b1, b2 = st.columns(2)
+        prod_code = "I" if prod.startswith("I") else "D"
+        with b1:
+            if st.button("🟢 BUY / LONG", use_container_width=True, key="btn_quick_buy"):
+                if not live_mode:
+                    st.info(f"[PAPER ORDER] BUY {qty} {resolved_symbol} @ ₹{ltp:,.2f}")
                 else:
-                    st.error(f"Symbol '{custom_w}' not found on NSE.")
-            else:
-                st.info(f"'{w_sym}' is already active in your Live Algo Scanner!")
+                    res = execute_multi_segment_proxy_order(inst_token, resolved_symbol, qty, "BUY", otype, prod_code, ltp)
+                    st.success(res["message"]) if res["status"] == "success" else st.error(res["message"])
+        with b2:
+            if st.button("🔴 SELL / SHORT", use_container_width=True, key="btn_quick_sell"):
+                if not live_mode:
+                    st.info(f"[PAPER ORDER] SELL {qty} {resolved_symbol} @ ₹{ltp:,.2f}")
+                else:
+                    res = execute_multi_segment_proxy_order(inst_token, resolved_symbol, qty, "SELL", otype, prod_code, ltp)
+                    st.success(res["message"]) if res["status"] == "success" else st.error(res["message"])
+        st.markdown("</div>", unsafe_allow_html=True)
 
-        if bg["custom_stocks"]:
-            st.caption(f"Active Custom Watchlist in Scanner: **{', '.join(bg['custom_stocks'].keys())}**")
 
-    with r_tab2:
-        c1, c2 = st.columns([2, 1])
-        s_sym = c1.selectbox("Select Index or Stock", list(universe.keys()), key="seas_sym")
-        custom_m = c2.text_input("Or Type Custom NSE Stock (e.g. BEL)", key="cust_m").strip().upper()
-        if st.button("📊 Analyze 5-Year Monthly Seasonality", type="primary"):
-            with st.spinner("Analyzing 5 years of monthly candles..."):
-                try:
-                    t_key = resolve_nse_equity_key(custom_m) if custom_m else universe[s_sym]
-                    if not t_key:
-                        st.error(f"Symbol '{custom_m}' not found.")
-                    else:
-                        seas_df = get_seasonality_matrix(t_key)
-                        st.dataframe(seas_df, use_container_width=True, hide_index=True) if not seas_df.empty else st.info("Insufficient data.")
-                except Exception as e:
-                    st.error(f"Seasonality Error: {e}")
+def render_heatmaps_and_views():
+    st.markdown('<div class="upx-section-title">🟩 Market Heatmaps & Multi-Asset Grid</div>', unsafe_allow_html=True)
+    view_mode = st.radio(
+        "Select Display Mode",
+        ["Upstox Tile Grid (Sectors & Watchlist)", "Interactive Market Treemap", "Multi-Segment Summary Table"],
+        horizontal=True,
+        key="heatmap_mode",
+    )
 
-    with r_tab3:
-        c1, c2 = st.columns(2)
-        st1 = c1.selectbox("Preset Stock A", list(STOCKS.keys()), index=0)
-        cust_a = c1.text_input("Or Custom Stock A (e.g. HAL)", key="fa").strip().upper()
-        st2 = c2.selectbox("Preset Stock B", list(STOCKS.keys()), index=1)
-        cust_b = c2.text_input("Or Custom Stock B (e.g. BEL)", key="fb").strip().upper()
-        sym_a, sym_b = (cust_a if cust_a else st1), (cust_b if cust_b else st2)
-        if st.button("🔍 Compare Fundamentals", type="primary"):
-            with st.spinner(f"Fetching fundamentals for {sym_a} vs {sym_b}..."):
-                try:
-                    st.dataframe(compare_stocks_fundamentals(sym_a, sym_b), use_container_width=True, hide_index=True)
-                except Exception as e:
-                    st.error(f"Fundamental Error: {e}")
+    sector_tiles = fetch_heatmap_snapshot(SECTOR_HEATMAP_TILES)
+    watchlist_pairs = [(k, v["yf"]) for k, v in list(SEGMENT_UNIVERSE["Equity (NSE/BSE)"].items())[:12]]
+    stock_tiles = fetch_heatmap_snapshot(watchlist_pairs)
 
-def show_oc_tab():
-    st.subheader("📊 Live F&O Option Chain & OI Analytics")
-    if not st.session_state.get("tok"):
-        st.warning("Please configure your Upstox Access Token first.")
-        return
-    underlyings = get_fo_underlyings()
-    selected = st.selectbox("Select Index or F&O Stock (180+ Supported)", list(underlyings.keys()))
-    if st.button("🔄 Refresh Option Chain", use_container_width=True):
-        st.rerun()
-    try:
-        df, meta = get_option_chain_data(underlyings[selected])
-        if df is None or df.empty:
-            st.info("No Option Chain data returned.")
-            return
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Spot Price", f"₹{meta['spot']}")
-        c2.metric("PCR (OI)", f"{meta['pcr']}")
-        c3.metric("Support", f"₹{meta['support']}")
-        c4.metric("Resistance", f"₹{meta['resistance']}")
-        c5.metric("Max Pain", f"₹{meta['max_pain']}")
-        st.caption(f"Nearest Expiry: **{meta['expiry']}**")
-        df["dist"] = (df["Strike"] - meta["spot"]).abs()
-        st.dataframe(df.nsmallest(24, "dist").sort_values("Strike").drop(columns=["dist"]), use_container_width=True, hide_index=True)
-    except Exception as e:
-        st.error(f"Option Chain Error: {e}")
+    if view_mode == "Upstox Tile Grid (Sectors & Watchlist)":
+        st.caption("Sectoral Indices Heatmap (Live Snapshot)")
+        cols = st.columns(3)
+        for idx, item in enumerate(sector_tiles):
+            is_pos = item["pct"] >= 0
+            bg = "#123828" if is_pos else "#3B1519"
+            border = "#00C076" if is_pos else "#FF4D4D"
+            txt_col = "#00E68A" if is_pos else "#FF6B6B"
+            with cols[idx % 3]:
+                card = (
+                    f'<div style="background:{bg};border:1px solid {border};border-radius:10px;padding:12px;margin-bottom:10px;text-align:center;">'
+                    f'<div style="font-size:11px;font-weight:700;color:#E5E7EB;">{item["name"]}</div>'
+                    f'<div style="font-size:18px;font-weight:800;color:#FFFFFF;margin:4px 0;">{item["ltp"]:,.2f}</div>'
+                    f'<div style="font-size:12px;font-weight:600;color:{txt_col};">{item["chg"]:+.2f} ({item["pct"]:+.2f}%)</div></div>'
+                )
+                st.markdown(card, unsafe_allow_html=True)
 
-def show_port_tab():
-    st.subheader("💼 Live Capital, Holdings, Positions & Kill-Switch")
-    if not st.session_state.get("tok"):
-        st.warning("Please configure your Upstox Access Token first.")
-        return
-    try:
-        tok = st.session_state.tok.strip()
-        api_host = "api" + ".upstox.com"
-        hdrs = {"accept": "application/json", "Authorization": f"Bearer {tok}"}
+        st.caption("Top Watchlist Movers Heatmap")
+        scols = st.columns(3)
+        for idx, item in enumerate(stock_tiles):
+            is_pos = item["pct"] >= 0
+            bg = "#123828" if is_pos else "#3B1519"
+            border = "#00C076" if is_pos else "#FF4D4D"
+            txt_col = "#00E68A" if is_pos else "#FF6B6B"
+            with scols[idx % 3]:
+                scard = (
+                    f'<div style="background:{bg};border:1px solid {border};border-radius:10px;padding:10px;margin-bottom:10px;text-align:center;">'
+                    f'<div style="font-size:12px;font-weight:700;color:#FFFFFF;">{item["name"]}</div>'
+                    f'<div style="font-size:16px;font-weight:800;color:#FFFFFF;margin:2px 0;">₹{item["ltp"]:,.2f}</div>'
+                    f'<div style="font-size:11px;font-weight:600;color:{txt_col};">{item["chg"]:+.2f} ({item["pct"]:+.2f}%)</div></div>'
+                )
+                st.markdown(scard, unsafe_allow_html=True)
 
-        f_res = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=hdrs, timeout=10).json()
-        eq = f_res.get("data", {}).get("equity", {})
-        f1, f2, f3 = st.columns(3)
-        f1.metric("💰 Available Capital", f"₹{float(eq.get('available_margin', 0) or 0):,.2f}")
-        f2.metric("🔒 Used Margin", f"₹{float(eq.get('used_margin', 0) or 0):,.2f}")
-        f3.metric("📥 Today's Pay-in", f"₹{float(eq.get('payin_amount', 0) or 0):,.2f}")
-
-        st.divider()
-        st.error("⚠️ Emergency Risk Control")
-        if st.button("🚨 KILL-SWITCH: CANCEL ALL ORDERS & SQUARE OFF POSITIONS", type="primary", use_container_width=True):
-            with st.spinner("Executing Emergency Exit..."):
-                for line in emergency_exit_all():
-                    st.warning(line)
-
-        st.divider()
-        st.subheader("🏦 Demat Holdings (Delivery Portfolio)")
-        h_res = requests.get(f"https://{api_host}/v2/portfolio/long-term-holdings", headers=hdrs, timeout=10).json()
-        holdings = h_res.get("data") or list()
-        if holdings:
-            hold_rows, tot_inv, tot_val = list(), 0.0, 0.0
-            for h in holdings:
-                qty = int(h.get("quantity", 0) or 0)
-                avg_p = float(h.get("average_price", 0.0) or 0.0)
-                ltp = float(h.get("last_price", 0.0) or 0.0)
-                pnl = float(h.get("pnl", 0.0) or 0.0)
-                tot_inv += qty * avg_p
-                tot_val += qty * ltp
-                hold_rows.append({"Symbol": h.get("tradingsymbol") or h.get("trading_symbol", ""), "Qty": qty, "Avg Price": round(avg_p, 2), "LTP": round(ltp, 2), "Current Val": round(qty * ltp, 2), "P&L (₹)": round(pnl, 2)})
-            hm1, hm2, hm3 = st.columns(3)
-            hm1.metric("Total Invested", f"₹{tot_inv:,.2f}")
-            hm2.metric("Current Value", f"₹{tot_val:,.2f}")
-            hm3.metric("Holdings P&L", f"₹{(tot_val - tot_inv):,.2f}")
-            st.dataframe(pd.DataFrame(hold_rows), use_container_width=True, hide_index=True)
-        else:
-            st.info("No Demat holdings found in your Upstox account.")
-
-        st.divider()
-        st.subheader("📈 Today's Open Positions & Order Book")
-        client = get_api_client()
-        positions = upstox_client.PortfolioApi(client).get_positions(api_version="2.0").data or list()
-        if positions:
-            pos_rows = [{"Symbol": p.trading_symbol, "Product": p.product, "Net Qty": p.quantity, "Avg": round(float(p.average_price or 0), 2), "LTP": round(float(p.last_price or 0), 2), "MTM (₹)": round(float(p.pnl or 0), 2)} for p in positions]
-            st.dataframe(pd.DataFrame(pos_rows), use_container_width=True, hide_index=True)
-        else:
-            st.info("No open positions found today.")
-
-        orders = upstox_client.OrderApi(client).get_order_book(api_version="2.0").data or list()
-        if orders:
-            ord_rows = [{"Time": o.order_timestamp, "Symbol": o.trading_symbol, "Side": o.transaction_type, "Type": o.order_type, "Qty": o.quantity, "Price": o.price, "Status": o.status} for o in orders]
-            st.dataframe(pd.DataFrame(ord_rows), use_container_width=True, hide_index=True)
-        else:
-            st.caption("No orders placed today.")
-    except Exception as e:
-        st.error(f"Portfolio & Funds Fetch Error: {e}")
-
-def show_bt_tab():
-    st.subheader("⏪ 90-Day Strategy Backtester")
+    elif view_mode == "Interactive Market Treemap":
+        all_items = sector_tiles + stock_tiles
+        tdf = pd.DataFrame(all_items)
+        tdf["Size"] = tdf["pct"].abs() + 0.5
