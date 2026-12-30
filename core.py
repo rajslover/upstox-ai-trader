@@ -95,20 +95,9 @@ def cached_fo():
     return out
 
 def get_opt(underlying: str, spot: float, opt_type: str):
-    nm_map = {
-        "NIFTY 50": "NIFTY",
-        "BANKNIFTY": "BANKNIFTY",
-        "FINNIFTY": "FINNIFTY",
-        "MIDCPNIFTY": "MIDCPNIFTY",
-        "SENSEX": "SENSEX",
-        "BANKEX": "BANKEX",
-    }
+    nm_map = {"NIFTY 50": "NIFTY", "BANKNIFTY": "BANKNIFTY", "FINNIFTY": "FINNIFTY", "MIDCPNIFTY": "MIDCPNIFTY", "SENSEX": "SENSEX", "BANKEX": "BANKEX"}
     nm = nm_map.get(underlying, underlying)
-    fo_list = [
-        x for x in cached_fo()
-        if (x.get("name") == nm or x.get("underlying_symbol") == nm)
-        and x.get("instrument_type") == opt_type
-    ]
+    fo_list = [x for x in cached_fo() if (x.get("name") == nm or x.get("underlying_symbol") == nm) and x.get("instrument_type") == opt_type]
     if not fo_list:
         return None
     strikes = sorted(list({float(x["strike_price"]) for x in fo_list}))
@@ -123,12 +112,10 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
         log = f"[{ts}] [PAPER] BUY {symbol} ({qty} Qty) | Limit: ₹{entry_limit} | SL: ₹{sl_trigger} | Target: ₹{tgt_limit}"
         send_telegram(log)
         return log
-
     base = {"quantity": int(qty), "product": prod, "validity": "DAY", "instrument_token": inst_key, "disclosed_quantity": 0, "is_amo": False}
     id_ent = _send_proxy_order({**base, "price": entry_limit, "tag": f"{tag}_ENT", "order_type": "LIMIT", "transaction_type": "BUY", "trigger_price": 0.0})
     id_sl = _send_proxy_order({**base, "price": sl_limit, "tag": f"{tag}_SL", "order_type": "SL", "transaction_type": "SELL", "trigger_price": sl_trigger})
     id_tgt = _send_proxy_order({**base, "price": tgt_limit, "tag": f"{tag}_TGT", "order_type": "LIMIT", "transaction_type": "SELL", "trigger_price": 0.0})
-
     log = f"[{ts}] [LIVE] BUY {symbol} ({qty} Qty) @ ₹{entry_limit} | IDs -> Ent:{id_ent} | SL:{id_sl} | Tgt:{id_tgt}"
     send_telegram(log)
     return log
@@ -199,3 +186,4 @@ def process_telegram_commands():
             elif cmd == "/start_bot":
                 st.session_state.bot_running = True
                 send_telegram("▶️ Remote Command: QuantX Pro Engine STARTED!")
+            elif cmd == "/stop_bot":
