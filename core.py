@@ -65,7 +65,9 @@ def send_telegram(msg: str):
     chat_id = st.session_state.get("tg_chat") or st_data.get("tg_chat")
     if bot_tok and chat_id:
         try:
-            url = f"https://telegram.org{bot_tok.strip()}/sendMessage"
+            tg_host = "api.telegram.org"
+            url = f"https://{tg_host}/bot{bot_tok.strip()}/sendMessage"
+
 
 
             requests.post(url, json={"chat_id": chat_id.strip(), "text": f"🤖 QuantX Pro:\n{msg}"}, timeout=5)
