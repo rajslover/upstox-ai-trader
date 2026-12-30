@@ -1,3 +1,4 @@
+import requests
 import streamlit as st
 import pandas as pd
 import upstox_client
@@ -81,22 +82,21 @@ def show_port_tab():
         return
 
     try:
-        client = get_api_client()
-        user_api = upstox_client.UserApi(client)
-        port_api = upstox_client.PortfolioApi(client)
-        order_api = upstox_client.OrderApi(client)
+        # Live Capital & Margin Balance via Direct REST API
+        f_domain = "api" + ".upstox.com"
+        f_url = f"https://{f_domain}/v2/user/get-funds-and-margin"
+        f_hdr = {"accept": "application/json", "Authorization": f"Bearer {st.session_state.tok.strip()}"}
+        f_res = requests.get(f_url, headers=f_hdr, timeout=10).json()
+        eq_funds = f_res.get("data", {}).get("equity", {})
 
-        # Live Capital & Margin Balance
-        funds = user_api.get_user_fund_margin(api_version="2.0").data
-        eq_funds = getattr(funds, "equity", None)
-        if eq_funds:
-            avail_margin = float(getattr(eq_funds, "available_margin", 0.0) or 0.0)
-            used_margin = float(getattr(eq_funds, "used_margin", 0.0) or 0.0)
-            payin = float(getattr(eq_funds, "payin_amount", 0.0) or 0.0)
-            f1, f2, f3 = st.columns(3)
-            f1.metric("💰 Available Capital", f"₹{avail_margin:,.2f}")
-            f2.metric("🔒 Used Margin", f"₹{used_margin:,.2f}")
-            f3.metric("📥 Today's Pay-in", f"₹{payin:,.2f}")
+        avail_margin = float(eq_funds.get("available_margin", 0.0) or 0.0)
+        used_margin = float(eq_funds.get("used_margin", 0.0) or 0.0)
+        payin = float(eq_funds.get("payin_amount", 0.0) or 0.0)
+
+        f1, f2, f3 = st.columns(3)
+        f1.metric("💰 Available Capital", f"₹{avail_margin:,.2f}")
+        f2.metric("🔒 Used Margin", f"₹{used_margin:,.2f}")
+        f3.metric("📥 Today's Pay-in", f"₹{payin:,.2f}")
 
         st.divider()
         st.error("⚠️ Emergency Risk Control")
@@ -107,6 +107,10 @@ def show_port_tab():
                     st.warning(line)
 
         st.divider()
+        client = get_api_client()
+        port_api = upstox_client.PortfolioApi(client)
+        order_api = upstox_client.OrderApi(client)
+
         positions = port_api.get_positions(api_version="2.0").data or []
         if positions:
             pos_rows = []
