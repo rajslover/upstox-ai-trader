@@ -16,6 +16,7 @@ from market_multi import (
     execute_multi_segment_proxy_order,
 )
 
+
 def render_pro_chart_and_ai(access_token: str, live_mode: bool):
     st.markdown('<div class="upx-section-title">📈 Pro Terminal Chart & AI Prediction</div>', unsafe_allow_html=True)
     c1, c2, c3, c4 = st.columns([1.3, 1.3, 0.9, 1.5])
@@ -91,6 +92,7 @@ def render_pro_chart_and_ai(access_token: str, live_mode: bool):
                 res = execute_multi_segment_proxy_order(inst_token, resolved_symbol, qty, "SELL", otype, pcode, ltp)
                 st.success(res["message"]) if res.get("status") == "success" else st.error(res.get("message"))
 
+
 def render_heatmaps_and_views():
     st.markdown('<div class="upx-section-title">🟩 Market Heatmaps & Multi-Asset Grid</div>', unsafe_allow_html=True)
     mode = st.radio("View Mode", ["Upstox Tile Grid", "Interactive Treemap", "Multi-Segment Summary"], horizontal=True, key="hm_mode")
@@ -114,6 +116,7 @@ def render_heatmaps_and_views():
         rows = [{"Segment": seg, "Symbol": s, "Upstox Key": m["upstox"], "Lot": m["lot"], "LTP": round(fetch_heatmap_snapshot([(s, m["yf"])])[0]["ltp"], 2)} for seg, syms in SEGMENT_UNIVERSE.items() for s, m in list(syms.items())[:3]]
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
+
 def render_portfolio_pnl_and_history(access_token: str, funds: dict):
     st.markdown('<div class="upx-section-title">💼 Portfolio, Real-Time P&L & Trade History</div>', unsafe_allow_html=True)
     data = fetch_upstox_orders_positions_holdings(access_token)
@@ -136,6 +139,7 @@ def render_portfolio_pnl_and_history(access_token: str, funds: dict):
     with t3:
         st.caption("🛡️ Demat holdings are strictly protected and excluded from Kill-Switch & 3:15 PM Auto Square-Off.")
         st.dataframe(pd.DataFrame(holdings), use_container_width=True, hide_index=True) if holdings else st.info("No Demat holdings returned.")
+
 
 def _render_backtest_tab():
     st.markdown('<div class="upx-section-title">🧪 90-Day Strategy Backtester</div>', unsafe_allow_html=True)
