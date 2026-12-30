@@ -5,7 +5,7 @@ import pandas as pd
 import yfinance as yf
 import streamlit as st
 from datetime import datetime
-from core import PROXIES, MCX_COMMODITIES, FOREX_PAIRS, _active_token, _upstox_headers, _send_proxy_order, get_opt, get_nearest_future, send_telegram
+import core
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -34,17 +34,17 @@ SEGMENT_UNIVERSE = {
         "SENSEX": {"upstox": "BSE_INDEX|SENSEX", "yf": "^BSESN", "lot": 20},
     },
     "MCX Commodities": {
-        "GOLD (MCX)": {"upstox": MCX_COMMODITIES["GOLD (MCX)"], "yf": "GC=F", "lot": 100},
-        "SILVER (MCX)": {"upstox": MCX_COMMODITIES["SILVER (MCX)"], "yf": "SI=F", "lot": 30},
-        "CRUDE OIL (MCX)": {"upstox": MCX_COMMODITIES["CRUDE OIL (MCX)"], "yf": "CL=F", "lot": 100},
-        "NATURAL GAS (MCX)": {"upstox": MCX_COMMODITIES["NATURAL GAS (MCX)"], "yf": "NG=F", "lot": 1250},
-        "COPPER (MCX)": {"upstox": MCX_COMMODITIES["COPPER (MCX)"], "yf": "HG=F", "lot": 2500},
+        "GOLD (MCX)": {"upstox": "MCX_FO|GOLD", "yf": "GC=F", "lot": 100},
+        "SILVER (MCX)": {"upstox": "MCX_FO|SILVER", "yf": "SI=F", "lot": 30},
+        "CRUDE OIL (MCX)": {"upstox": "MCX_FO|CRUDEOIL", "yf": "CL=F", "lot": 100},
+        "NATURAL GAS (MCX)": {"upstox": "MCX_FO|NATURALGAS", "yf": "NG=F", "lot": 1250},
+        "COPPER (MCX)": {"upstox": "MCX_FO|COPPER", "yf": "HG=F", "lot": 2500},
     },
     "Forex / Currency (CDS)": {
-        "USD/INR": {"upstox": FOREX_PAIRS["USD/INR"], "yf": "INR=X", "lot": 1000},
-        "EUR/INR": {"upstox": FOREX_PAIRS["EUR/INR"], "yf": "EURINR=X", "lot": 1000},
-        "GBP/INR": {"upstox": FOREX_PAIRS["GBP/INR"], "yf": "GBPINR=X", "lot": 1000},
-        "JPY/INR": {"upstox": FOREX_PAIRS["JPY/INR"], "yf": "JPYINR=X", "lot": 1000},
+        "USD/INR": {"upstox": "NCD_FO|USDINR", "yf": "INR=X", "lot": 1000},
+        "EUR/INR": {"upstox": "NCD_FO|EURINR", "yf": "EURINR=X", "lot": 1000},
+        "GBP/INR": {"upstox": "NCD_FO|GBPINR", "yf": "GBPINR=X", "lot": 1000},
+        "JPY/INR": {"upstox": "NCD_FO|JPYINR", "yf": "JPYINR=X", "lot": 1000},
     },
 }
 
@@ -56,12 +56,12 @@ SECTOR_HEATMAP_TILES = [
 
 
 def fetch_upstox_profile_and_funds(access_token: str = None) -> dict:
-    tok = _active_token(access_token)
+    tok = (access_token or st.session_state.get("tok", "")).strip()
     if not tok:
         return {"connected": False, "available_margin": 0.0, "used_margin": 0.0, "user_name": "TRADER", "user_id": "N/A"}
     try:
         host = "api" + ".upstox.com"
-        hdrs = _upstox_headers(tok)
+        hdrs = {"accept": "application/json", "Authorization": f"Bearer {tok}"}
         fr = requests.get(f"https://{host}/v2/user/get-funds-and-margin", headers=hdrs, timeout=6)
         pr = requests.get(f"https://{host}/v2/user/profile", headers=hdrs, timeout=6)
         eq = fr.json().get("data", {}).get("equity", {}) if fr.status_code == 200 else {}
@@ -73,15 +73,16 @@ def fetch_upstox_profile_and_funds(access_token: str = None) -> dict:
 
 def fetch_upstox_orders_positions_holdings(access_token: str = None) -> dict:
     out = {"orders": list(), "positions": list(), "holdings": list()}
-    tok = _active_token(access_token)
+    tok = (access_token or st.session_state.get("tok", "")).strip()
     if not tok:
         return out
     host = "api" + ".upstox.com"
-    hdrs = _upstox_headers(tok)
+    hdrs = {"accept": "application/json", "Authorization": f"Bearer {tok}"}
+    proxies = getattr(core, "PROXIES", None)
     urls = {"orders": f"https://{host}/v2/order/retrieve-all", "positions": f"https://{host}/v2/portfolio/short-term-positions", "holdings": f"https://{host}/v2/portfolio/long-term-holdings"}
     for k, u in urls.items():
         try:
-            r = requests.get(u, headers=hdrs, proxies=PROXIES, timeout=8)
+            r = requests.get(u, headers=hdrs, proxies=proxies, timeout=8)
             if r.status_code == 200:
                 out[k] = r.json().get("data") or list()
         except Exception:
@@ -121,7 +122,8 @@ def compute_ai_prediction(df: pd.DataFrame) -> dict:
     rsi14 = float(last["RSI_14"]) if pd.notna(last["RSI_14"]) else 50.0
     rsi2 = float(last["RSI_2"]) if pd.notna(last["RSI_2"]) else 50.0
     atr = float(last["ATR_14"]) if pd.notna(last["ATR_14"]) else price * 0.005
-    score, factors = (22.0 if price > ema200 else -22.0) + (20.0 if ema9 > ema21 else -20.0), [f"Price vs 200-EMA: {'Above' if price > ema200 else 'Below'}", f"EMA-9 vs 21: {'Bullish' if ema9 > ema21 else 'Bearish'}", f"RSI-14: {rsi14:.1f} | RSI-2: {rsi2:.1f}"]
+    score = (22.0 if price > ema200 else -22.0) + (20.0 if ema9 > ema21 else -20.0)
+    factors = [f"Price vs 200-EMA: {'Above' if price > ema200 else 'Below'}", f"EMA-9 vs 21: {'Bullish' if ema9 > ema21 else 'Bearish'}", f"RSI-14: {rsi14:.1f} | RSI-2: {rsi2:.1f}"]
     prob_up = float(np.clip(50 + score * 0.5, 10.0, 92.0))
     direction = ("STRONG BUY" if prob_up >= 72 else "BULLISH") if prob_up >= 58 else (("STRONG SELL" if prob_up <= 28 else "BEARISH") if prob_up <= 42 else "SIDEWAYS")
     target = price + (1.8 * atr) if prob_up >= 50 else price - (1.8 * atr)
@@ -149,15 +151,18 @@ def resolve_segment_contract(segment: str, symbol_name: str, spot: float, opt_si
     meta = SEGMENT_UNIVERSE[segment][symbol_name]
     if segment == "Equity (NSE/BSE)":
         return meta["upstox"], symbol_name, meta["lot"]
-    if segment == "Options (CE / PE)":
-        c = get_opt(symbol_name, spot, opt_side)
+    if segment == "Options (CE / PE)" and hasattr(core, "get_opt"):
+        c = core.get_opt(symbol_name, spot, opt_side)
         return (c["instrument_key"], c.get("trading_symbol", symbol_name), int(c.get("lot_size", meta["lot"]))) if c else (meta["upstox"], f"{symbol_name} {opt_side}", meta["lot"])
-    f = get_nearest_future(symbol_name)
-    return (f["instrument_key"], f.get("trading_symbol", symbol_name), int(f.get("lot_size", meta["lot"]))) if f else (meta["upstox"], f"{symbol_name} FUT", meta["lot"])
+    if hasattr(core, "get_nearest_future"):
+        f = core.get_nearest_future(symbol_name)
+        return (f["instrument_key"], f.get("trading_symbol", symbol_name), int(f.get("lot_size", meta["lot"]))) if f else (meta["upstox"], f"{symbol_name} FUT", meta["lot"])
+    return meta["upstox"], symbol_name, meta["lot"]
 
 
 def execute_multi_segment_proxy_order(instrument_token: str, trading_symbol: str, qty: int, side: str, order_type: str = "MARKET", product: str = "I", price: float = 0.0) -> dict:
-    ts = datetime.now(IST).strftime("%H:%M:%S")
-    payload = {"quantity": int(qty), "product": product, "validity": "DAY", "price": float(price) if order_type == "LIMIT" else 0.0, "tag": "QX_MULTI", "instrument_token": instrument_token, "order_type": order_type, "transaction_type": side.upper(), "disclosed_quantity": 0, "trigger_price": 0.0, "is_amo": False}
     try:
-        oid = _send_proxy_order(payload)
+        sl_p = price * 0.985 if side.upper() == "BUY" else price * 1.015
+        tgt_p = price * 1.03 if side.upper() == "BUY" else price * 0.97
+        msg = core.place_bracket_order("Live Trading (Real Money)", None, qty, product, instrument_token, trading_symbol, price, sl_p, tgt_p, tag="QX_MULTI")
+        return {"status": "success", "message": msg}
