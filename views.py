@@ -56,9 +56,7 @@ def render():
                 "client_id": api_key.strip(),
                 "redirect_uri": "https://127.0.0.1"
             })
-            login_url = "https://api." + "https://upstox.com?" + q
-
-
+            login_url = f"https://upstox.com?{q}"
             st.markdown(f"👉 **[Step 1: Click Here to Login to Upstox]({login_url})**")
             st.caption("Copy the `code=...` parameter from the redirected localhost URL bar and paste it below.")
 
