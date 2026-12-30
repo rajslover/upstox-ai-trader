@@ -1,63 +1,88 @@
-import time
 import pandas as pd
+import upstox_client
 from datetime import datetime
-import core
+from core import cached_fo, get_api_client, INDICES
 
 def get_fo_underlyings():
-    fo = core.cached_fo()
-    syms = sorted(list({(x.get("underlying_symbol") or x.get("name")) for x in fo if (x.get("underlying_symbol") or x.get("name"))}))
-    priority = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]
-    return [p for p in priority if p in syms] + [s for s in syms if s not in priority]
+    """Returns sorted dictionary of NIFTY, BANKNIFTY + all 180+ NSE F&O stocks."""
+    mapping = dict(INDICES)
+    try:
+        fo_data = cached_fo() or []
+        for item in fo_data:
+            sym = item.get("underlying_symbol") or item.get("name")
+            ukey = item.get("underlying_key")
+            if sym and ukey and sym not in ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"):
+                mapping[sym] = ukey
+    except Exception:
+        pass
+    return dict(sorted(mapping.items()))
 
-def get_option_chain_data(tok, underlying="NIFTY", strikes_range=8):
-    _, q_api, _, _, _ = core.get_clients(tok)
-    now_ms = int(time.time() * 1000)
-    fo = [x for x in core.cached_fo() if (x.get("underlying_symbol") == underlying or x.get("name") == underlying) and int(x.get("expiry", 0)) >= now_ms]
-    if not fo:
-        return None
-    nearest_exp = min(int(x["expiry"]) for x in fo)
-    exp_str = datetime.fromtimestamp(nearest_exp / 1000, core.IST).strftime("%d-%b-%Y")
-    exp_items = [x for x in fo if int(x["expiry"]) == nearest_exp]
-    all_strikes = sorted(list({float(x["strike_price"]) for x in exp_items}))
-    if not all_strikes:
-        return None
-    spot_tk = exp_items[0].get("underlying_key") or core.INDICES.get(underlying) or core.STOCKS.get(underlying)
-    spot = 0.0
-    if spot_tk:
-        try:
-            spot = float(list(q_api.ltp(symbol=spot_tk, api_version="2.0").data.values())[0].last_price)
-        except Exception:
-            spot = 0.0
-    atm = min(all_strikes, key=lambda s: abs(s - spot)) if spot > 0 else all_strikes[len(all_strikes) // 2]
-    atm_idx = all_strikes.index(atm)
-    target_strikes = all_strikes[max(0, atm_idx - strikes_range):min(len(all_strikes), atm_idx + strikes_range + 1)]
-    chain_items = [x for x in exp_items if float(x["strike_price"]) in target_strikes]
-    keys = [x["instrument_key"] for x in chain_items]
-    quotes = {}
-    for i in range(0, len(keys), 50):
-        res = q_api.get_full_market_quote(symbol=",".join(keys[i:i+50]), api_version="2.0").data
-        if res:
-            quotes.update(res)
-    q_by_tok = {v.instrument_token: v for v in quotes.values() if getattr(v, "instrument_token", None)}
-    rows, tot_ce_oi, tot_pe_oi = [], 0, 0
-    for st_val in target_strikes:
-        ce_obj = next((x for x in chain_items if float(x["strike_price"]) == st_val and x["instrument_type"] == "CE"), None)
-        pe_obj = next((x for x in chain_items if float(x["strike_price"]) == st_val and x["instrument_type"] == "PE"), None)
-        ce_q = q_by_tok.get(ce_obj["instrument_key"]) if ce_obj else None
-        pe_q = q_by_tok.get(pe_obj["instrument_key"]) if pe_obj else None
-        ce_oi = int(getattr(ce_q, "oi", 0) or 0)
-        pe_oi = int(getattr(pe_q, "oi", 0) or 0)
-        tot_ce_oi += ce_oi
-        tot_pe_oi += pe_oi
-        s_fmt = int(st_val) if st_val.is_integer() else round(st_val, 2)
-        rows.append({"CALL OI": ce_oi, "CALL LTP": round(float(getattr(ce_q, "last_price", 0) or 0), 2), "STRIKE": s_fmt, "PUT LTP": round(float(getattr(pe_q, "last_price", 0) or 0), 2), "PUT OI": pe_oi})
-    df = pd.DataFrame(rows)
+def get_nearest_expiry(underlying_key: str):
+    fo_data = cached_fo() or []
+    expiries = sorted(list({
+        datetime.fromtimestamp(x["expiry"] / 1000.0).strftime("%Y-%m-%d")
+        for x in fo_data if x.get("underlying_key") == underlying_key and x.get("expiry")
+    }))
+    return expiries[0] if expiries else None
+
+def get_option_chain_data(underlying_key: str, expiry_date: str = None):
+    if not expiry_date:
+        expiry_date = get_nearest_expiry(underlying_key)
+    if not expiry_date:
+        return None, {}
+
+    opt_api = upstox_client.OptionsApi(get_api_client())
+    resp = opt_api.get_put_call_option_chain(
+        instrument_key=underlying_key,
+        expiry_date=expiry_date
+    )
+    chain = resp.data or []
+    if not chain:
+        return None, {}
+
+    rows = []
+    spot_price = 0.0
+    for item in chain:
+        spot_price = float(item.underlying_spot_price or spot_price)
+        ce = item.call_options
+        pe = item.put_options
+        rows.append({
+            "CE_OI": int(ce.market_data.oi) if (ce and ce.market_data and ce.market_data.oi) else 0,
+            "CE_Vol": int(ce.market_data.volume) if (ce and ce.market_data and ce.market_data.volume) else 0,
+            "CE_IV": round(float(ce.option_greeks.iv), 2) if (ce and ce.option_greeks and ce.option_greeks.iv) else 0.0,
+            "CE_LTP": round(float(ce.market_data.ltp), 2) if (ce and ce.market_data and ce.market_data.ltp) else 0.0,
+            "Strike": float(item.strike_price),
+            "PE_LTP": round(float(pe.market_data.ltp), 2) if (pe and pe.market_data and pe.market_data.ltp) else 0.0,
+            "PE_IV": round(float(pe.option_greeks.iv), 2) if (pe and pe.option_greeks and pe.option_greeks.iv) else 0.0,
+            "PE_Vol": int(pe.market_data.volume) if (pe and pe.market_data and pe.market_data.volume) else 0,
+            "PE_OI": int(pe.market_data.oi) if (pe and pe.market_data and pe.market_data.oi) else 0,
+        })
+
+    df = pd.DataFrame(rows).sort_values("Strike").reset_index(drop=True)
+    tot_ce_oi = df["CE_OI"].sum()
+    tot_pe_oi = df["PE_OI"].sum()
     pcr = round(tot_pe_oi / tot_ce_oi, 2) if tot_ce_oi > 0 else 1.0
-    res_strike = df.loc[df["CALL OI"].idxmax(), "STRIKE"] if tot_ce_oi > 0 else atm
-    sup_strike = df.loc[df["PUT OI"].idxmax(), "STRIKE"] if tot_pe_oi > 0 else atm
-    min_pain, max_pain_strike = float("inf"), atm
-    for cand in target_strikes:
-        pain = sum(max(0, cand - r["STRIKE"]) * r["CALL OI"] + max(0, r["STRIKE"] - cand) * r["PUT OI"] for _, r in df.iterrows())
-        if pain < min_pain:
-            min_pain, max_pain_strike = pain, (int(cand) if cand.is_integer() else round(cand, 2))
-    return {"spot": spot, "atm": (int(atm) if atm.is_integer() else round(atm, 2)), "expiry": exp_str, "pcr": pcr, "support": sup_strike, "resistance": res_strike, "max_pain": max_pain_strike, "df": df}
+
+    resistance = df.loc[df["CE_OI"].idxmax(), "Strike"] if tot_ce_oi > 0 else 0
+    support = df.loc[df["PE_OI"].idxmax(), "Strike"] if tot_pe_oi > 0 else 0
+
+    strikes = df["Strike"].tolist()
+    min_pain = float("inf")
+    max_pain_strike = strikes[0]
+    for s in strikes:
+        ce_loss = ((s - df["Strike"]).clip(lower=0) * df["CE_OI"]).sum()
+        pe_loss = ((df["Strike"] - s).clip(lower=0) * df["PE_OI"]).sum()
+        total_pain = ce_loss + pe_loss
+        if total_pain < min_pain:
+            min_pain = total_pain
+            max_pain_strike = s
+
+    metrics = {
+        "spot": spot_price,
+        "expiry": expiry_date,
+        "pcr": pcr,
+        "support": support,
+        "resistance": resistance,
+        "max_pain": max_pain_strike,
+    }
+    return df, metrics
