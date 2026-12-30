@@ -80,7 +80,7 @@ def get_api_client(access_token: str = None):
 
 @st.cache_data(ttl=3600, show_spinner="Downloading NSE F&O Master...")
 def cached_fo():
-    url = "https://assets." + "https://upstox.com"
+    url = "https://upstox.com"
     resp = requests.get(url, timeout=25)
     raw = json.loads(gzip.decompress(resp.content))
     return [
