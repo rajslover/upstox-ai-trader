@@ -3,28 +3,16 @@ import requests
 import upstox_client
 from urllib.parse import urlencode
 from streamlit_autorefresh import st_autorefresh
-from core import (
-    TODAY, load_state, save_state, get_api_client,
-    place_bracket_order, send_telegram, check_auto_squareoff
-)
+from core import TODAY, load_state, save_state, get_api_client, place_bracket_order, send_telegram, check_auto_squareoff
 from scanner import run_live_scanner
-from tabs_extra import (
-    show_oc_tab, show_port_tab, show_bt_tab,
-    show_logs_tab, show_research_tab
-)
+from tabs_extra import show_oc_tab, show_port_tab, show_bt_tab, show_logs_tab, show_research_tab
 
 def render():
     st.set_page_config(page_title="QuantX Pro | Upstox AI Algo", page_icon="⚡", layout="wide")
-
     saved = load_state()
     defaults = {
-        "bot_running": False,
-        "auto_sq_done": False,
-        "exec_syms": [],
-        "logs": [],
-        "tok": saved.get("token", ""),
-        "tg_token": saved.get("tg_token", ""),
-        "tg_chat": saved.get("tg_chat", ""),
+        "bot_running": False, "auto_sq_done": False, "exec_syms": [], "logs": [],
+        "tok": saved.get("token", ""), "tg_token": saved.get("tg_token", ""), "tg_chat": saved.get("tg_chat", ""),
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -37,9 +25,8 @@ def render():
     st.caption(f"Session Date: **{TODAY}** | Institutional 3-Leg Bracket, AI Research & Auto-Risk Engine")
 
     t_bot, t_res, t_oc, t_port, t_bt, t_setup, t_logs = st.tabs([
-        "🤖 Algo Engine", "🧠 AI Research", "📊 Option Chain",
-        "💼 Portfolio & Kill-Switch", "⏪ Backtester",
-        "🔑 Token & Alerts", "📜 Audit Logs"
+        "🤖 Algo Engine", "🧠 AI Research", "📊 Option Chain", "💼 Portfolio & Kill-Switch",
+        "⏪ Backtester", "🔑 Token & Alerts", "📜 Audit Logs"
     ])
 
     with t_setup:
@@ -49,14 +36,9 @@ def render():
         api_secret = c2.text_input("Upstox API Secret", value=saved.get("api_secret", ""), type="password")
 
         if api_key:
-            q = urlencode({
-                "response_type": "code",
-                "client_id": api_key.strip(),
-                "redirect_uri": "https://127.0.0.1"
-            })
+            q = urlencode({"response_type": "code", "client_id": api_key.strip(), "redirect_uri": "https://127.0.0.1"})
             auth_domain = "api" + ".upstox.com"
-            auth_path = "/v2/login/authorization/dialog"
-            login_url = f"https://{auth_domain}{auth_path}?{q}"
+            login_url = f"https://{auth_domain}/v2/login/authorization/dialog?{q}"
             st.markdown(f"👉 **[Step 1: Click Here to Login to Upstox]({login_url})**")
             st.caption("Copy the `code=...` parameter from the redirected localhost URL bar and paste it below.")
 
@@ -66,16 +48,11 @@ def render():
                 try:
                     tok_domain = "api" + ".upstox.com"
                     tok_url = f"https://{tok_domain}/v2/login/authorization/token"
-                    headers = {
-                        "accept": "application/json",
-                        "Content-Type": "application/x-www-form-urlencoded",
-                    }
+                    headers = {"accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
                     payload = {
-                        "code": auth_code.strip(),
-                        "client_id": api_key.strip(),
-                        "client_secret": api_secret.strip(),
-                        "redirect_uri": "https://127.0.0.1",
-                        "grant_type": "authorization_code",
+                        "code": auth_code.strip(), "client_id": api_key.strip(),
+                        "client_secret": api_secret.strip(), "redirect_uri": "https://127.0.0.1",
+                        "grant_type": "authorization_code"
                     }
                     r = requests.post(tok_url, headers=headers, data=payload, timeout=15)
                     rj = r.json()
@@ -111,18 +88,12 @@ def render():
         col1, col2, col3 = st.columns(3)
         with col1:
             mode = st.selectbox("Execution Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
-            strategy = st.selectbox("Algo Strategy", [
-                "Hybrid Dual-Engine",
-                "Mean Reversion (25-MA + RSI)",
-                "Momentum Breakout (EMA + BB)"
-            ])
+            strategy = st.selectbox("Algo Strategy", ["Hybrid Dual-Engine", "Mean Reversion (25-MA + RSI)", "Momentum Breakout (EMA + BB)"])
             prod_type = st.selectbox("Equity Product", ["Intraday (MIS - I)", "Delivery (CNC - D)"])
-
         with col2:
             capital = st.number_input("Equity Capital (₹)", min_value=5000, value=100000, step=5000)
             risk_pct = st.number_input("Risk Per Trade (%)", min_value=0.5, max_value=5.0, value=1.0, step=0.5)
             lots = st.number_input("Index Option Lots", min_value=1, max_value=20, value=1)
-
         with col3:
             stk_dev = st.number_input("Stock 25-MA Trigger (%)", value=-6.0, step=0.5)
             idx_dev = st.number_input("Index 25-MA Trigger (±%)", value=2.5, step=0.5)
@@ -134,7 +105,6 @@ def render():
             rsi_high = ac2.number_input("Overbought RSI", value=68.0, step=1.0)
             sl_pct = ac3.number_input("Fixed / Option SL (%)", value=5.0, step=0.5)
             rr_ratio = ac4.number_input("Target Risk:Reward", value=2.0, step=0.5)
-
             fc1, fc2, fc3, fc4 = st.columns(4)
             use_atr = fc1.checkbox("Use ATR Dynamic SL", value=True)
             atr_mult = fc2.number_input("ATR Multiplier", value=1.5, step=0.25)
@@ -150,17 +120,14 @@ def render():
                 st.session_state.bot_running = True
                 st.session_state.auto_sq_done = False
                 st.rerun()
-
         if b2.button("⏹️ STOP ENGINE", use_container_width=True):
             st.session_state.bot_running = False
             st.rerun()
-
         if b3.button("🔄 RESET SESSION", use_container_width=True):
             st.session_state.exec_syms = []
             st.session_state.logs = []
             st.session_state.auto_sq_done = False
             st.rerun()
-
         if b4.button("🧪 1-CLICK LIVE TEST (1 Qty ITC)", use_container_width=True):
             if not st.session_state.tok:
                 st.error("Enter Access Token first!")
@@ -172,10 +139,7 @@ def render():
                     itc_key = "NSE_EQ|INE154A01025"
                     ltp_res = q_api.ltp(symbol=itc_key, api_version="2.0").data
                     itc_ltp = float(list(ltp_res.values())[0].last_price)
-                    test_msg = place_bracket_order(
-                        mode, o_api, 1, "I", itc_key, "ITC-TEST",
-                        itc_ltp, itc_ltp * 0.99, itc_ltp * 1.02, tag="QX_TEST"
-                    )
+                    test_msg = place_bracket_order(mode, o_api, 1, "I", itc_key, "ITC-TEST", itc_ltp, itc_ltp * 0.99, itc_ltp * 1.02, tag="QX_TEST")
                     st.session_state.logs.insert(0, test_msg)
                     st.success(f"Test Executed: {test_msg}")
                 except Exception as e:
@@ -183,19 +147,15 @@ def render():
 
         if st.session_state.bot_running:
             if auto_sq and mode == "Live Trading (Real Money)":
-                sq_res = check_auto_squareoff()
-                if sq_res is not None:
+                if check_auto_squareoff() is not None:
                     st.warning("⏰ 3:15 PM IST Reached — All intraday orders cancelled and positions squared off!")
                     st.rerun()
-
             st.success("🟢 QuantX Pro Engine Running — Scanning NIFTY, BANKNIFTY & Liquid Stocks every 60s...")
             params = {
-                "mode": mode, "strategy": strategy, "prod_type": prod_type,
-                "capital": capital, "risk_pct": risk_pct, "lots": lots,
-                "stk_dev": stk_dev, "idx_dev": idx_dev, "max_trades": max_trades,
-                "rsi_low": rsi_low, "rsi_high": rsi_high, "sl_pct": sl_pct,
-                "rr_ratio": rr_ratio, "use_atr": use_atr, "atr_mult": atr_mult,
-                "use_pcr": use_pcr
+                "mode": mode, "strategy": strategy, "prod_type": prod_type, "capital": capital,
+                "risk_pct": risk_pct, "lots": lots, "stk_dev": stk_dev, "idx_dev": idx_dev,
+                "max_trades": max_trades, "rsi_low": rsi_low, "rsi_high": rsi_high,
+                "sl_pct": sl_pct, "rr_ratio": rr_ratio, "use_atr": use_atr, "atr_mult": atr_mult, "use_pcr": use_pcr
             }
             try:
                 scan_df = run_live_scanner(params)
@@ -208,3 +168,15 @@ def render():
             except Exception as e:
                 st.error(f"Scanner Cycle Error: {e}")
         else:
+            st.info("Engine is currently idle. Configure parameters above and click **START ENGINE**.")
+
+    with t_res:
+        show_research_tab()
+    with t_oc:
+        show_oc_tab()
+    with t_port:
+        show_port_tab()
+    with t_bt:
+        show_bt_tab()
+    with t_logs:
+        show_logs_tab()
