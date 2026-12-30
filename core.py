@@ -135,8 +135,7 @@ def send_telegram(msg: str):
         try:
             tg_domain = "api" + ".telegram.org"
             url = f"https://{tg_domain}/bot{bot_tok}/sendMessage"
-            body = {"chat_id": chat_id, "text": f"QuantX Pro:\n{msg}"}
-            requests.post(url, json=body, timeout=5)
+            requests.post(url, json={"chat_id": chat_id, "text": f"QuantX Pro:\n{msg}"}, timeout=5)
         except Exception:
             pass
 
@@ -155,11 +154,26 @@ def _upstox_headers(access_token: str = None):
     }
 
 
+def _build_order(qty, prod, inst_key, side, otype="MARKET", price=0.0, trig=0.0, tag="QX"):
+    return {
+        "quantity": int(qty),
+        "product": prod,
+        "validity": "DAY",
+        "price": float(price),
+        "tag": tag,
+        "instrument_token": inst_key,
+        "order_type": otype,
+        "transaction_type": side,
+        "disclosed_quantity": 0,
+        "trigger_price": float(trig),
+        "is_amo": False,
+    }
+
+
 def _send_proxy_order(payload: dict):
     api_host = "api" + ".upstox.com"
     url = f"https://{api_host}/v2/order/place"
-    hdrs = _upstox_headers()
-    r = requests.post(url, headers=hdrs, json=payload, proxies=PROXIES, timeout=15)
+    r = requests.post(url, headers=_upstox_headers(), json=payload, proxies=PROXIES, timeout=15)
     data = r.json()
     if r.status_code != 200 or data.get("status") != "success":
         raise Exception(f"({r.status_code}) {data}")
@@ -170,21 +184,14 @@ def _send_proxy_order(payload: dict):
 def cached_fo():
     fo_domain = "assets" + ".upstox.com"
     out = list()
-    targets = [
-        ("NSE", "NSE_FO"),
-        ("BSE", "BSE_FO"),
-        ("MCX", "MCX_FO"),
-        ("NSE", "NCD_FO"),
-    ]
+    targets = [("NSE", "NSE_FO"), ("BSE", "BSE_FO"), ("MCX", "MCX_FO"), ("NSE", "NCD_FO")]
     valid_types = ("CE", "PE", "FUT", "FUTCOM", "FUTCUR")
     for exch, seg in targets:
         try:
             u = f"https://{fo_domain}/market-quote/instruments/exchange/{exch}.json.gz"
             resp = requests.get(u, timeout=25)
             raw = json.loads(gzip.decompress(resp.content))
-            for x in raw:
-                if x.get("segment") == seg and x.get("instrument_type") in valid_types:
-                    out.append(x)
+            out.extend([x for x in raw if x.get("segment") == seg and x.get("instrument_type") in valid_types])
         except Exception:
             pass
     return out
@@ -201,19 +208,14 @@ def get_opt(underlying: str, spot: float, opt_type: str):
     }
     nm = nm_map.get(underlying, underlying)
     fo_list = [
-        x
-        for x in cached_fo()
-        if (x.get("name") == nm or x.get("underlying_symbol") == nm)
-        and x.get("instrument_type") == opt_type
+        x for x in cached_fo()
+        if (x.get("name") == nm or x.get("underlying_symbol") == nm) and x.get("instrument_type") == opt_type
     ]
     if not fo_list:
         return None
     strikes = sorted(list({float(x["strike_price"]) for x in fo_list}))
     atm = min(strikes, key=lambda s: abs(s - spot))
-    matches = sorted(
-        [x for x in fo_list if float(x["strike_price"]) == atm],
-        key=lambda x: x.get("expiry", 0),
-    )
+    matches = sorted([x for x in fo_list if float(x["strike_price"]) == atm], key=lambda x: x.get("expiry", 0))
     return matches[0] if matches else None
 
 
@@ -238,15 +240,12 @@ def get_nearest_future(underlying: str):
     nm = nm_map.get(underlying, underlying)
     fut_types = ("FUT", "FUTCOM", "FUTCUR")
     futs = [
-        x
-        for x in cached_fo()
-        if (x.get("name") == nm or x.get("underlying_symbol") == nm)
-        and x.get("instrument_type") in fut_types
+        x for x in cached_fo()
+        if (x.get("name") == nm or x.get("underlying_symbol") == nm) and x.get("instrument_type") in fut_types
     ]
     if not futs:
         return None
-    futs_sorted = sorted(futs, key=lambda x: x.get("expiry", 0))
-    return futs_sorted[0]
+    return sorted(futs, key=lambda x: x.get("expiry", 0))[0]
 
 
 def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_price, tgt_price, tag="QX"):
@@ -257,33 +256,9 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
         log = f"[{ts}] [PAPER] BUY {symbol} ({qty}) @ Rs.{ltp} | SL:{sl_trig} | Tgt:{round(tgt_price, 1)}"
         send_telegram(log)
         return log
-    base = {
-        "quantity": int(qty),
-        "product": prod,
-        "validity": "DAY",
-        "instrument_token": inst_key,
-        "disclosed_quantity": 0,
-        "is_amo": False,
-    }
-    ent_pay = {
-        **base,
-        "price": 0.0,
-        "tag": f"{tag}_ENT",
-        "order_type": "MARKET",
-        "transaction_type": "BUY",
-        "trigger_price": 0.0,
-    }
-    id_ent = _send_proxy_order(ent_pay)
+    id_ent = _send_proxy_order(_build_order(qty, prod, inst_key, "BUY", "MARKET", 0.0, 0.0, f"{tag}_ENT"))
     time.sleep(1.5)
-    sl_pay = {
-        **base,
-        "price": sl_lim,
-        "tag": f"{tag}_SL",
-        "order_type": "SL",
-        "transaction_type": "SELL",
-        "trigger_price": sl_trig,
-    }
-    id_sl = _send_proxy_order(sl_pay)
+    id_sl = _send_proxy_order(_build_order(qty, prod, inst_key, "SELL", "SL", sl_lim, sl_trig, f"{tag}_SL"))
     log = f"[{ts}] [LIVE] BUY {symbol} ({qty}) | Ent:{id_ent} | SL:{id_sl} | Tgt:{round(tgt_price, 1)}"
     send_telegram(log)
     return log
@@ -296,30 +271,32 @@ def emergency_exit_all():
     actions = list()
     pending = ("open", "trigger pending", "validation pending")
     try:
-        u_book = f"https://{api_host}/v2/order/retrieve-all"
-        book = requests.get(u_book, headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
+        book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
         for o in book:
             if o.get("status") in pending:
                 oid = o["order_id"]
-                u_can = f"https://{api_host}/v2/order/cancel?order_id={oid}"
-                requests.delete(u_can, headers=hdrs, proxies=PROXIES, timeout=10)
-                actions.append(f"Cancelled Order {oid}")
+                requests.delete(f"https://{api_host}/v2/order/cancel?order_id={oid}", headers=hdrs, proxies=PROXIES, timeout=10)
+                actions.append(f"Cancelled {oid}")
     except Exception as e:
-        actions.append(f"Cancel Error: {e}")
+        actions.append(f"Cancel Err: {e}")
     time.sleep(1.0)
     try:
-        u_pos = f"https://{api_host}/v2/portfolio/short-term-positions"
-        pos = requests.get(u_pos, headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
+        pos = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
         for p in pos:
             net_qty = int(p.get("quantity", 0))
             if net_qty != 0:
                 side = "SELL" if net_qty > 0 else "BUY"
-                sq_pay = {
-                    "quantity": abs(net_qty),
-                    "product": p["product"],
-                    "validity": "DAY",
-                    "price": 0.0,
-                    "tag": "KILL_SWITCH",
-                    "instrument_token": p["instrument_token"],
-                    "order_type": "MARKET",
-                    "transaction_type": side,
+                oid = _send_proxy_order(_build_order(abs(net_qty), p["product"], p["instrument_token"], side, "MARKET", 0.0, 0.0, "KILL_SW"))
+                actions.append(f"Squared Off {p.get('trading_symbol')} -> {oid}")
+    except Exception as e:
+        actions.append(f"Square-Off Err: {e}")
+    bg["running"] = False
+    send_telegram("KILL-SWITCH:\n" + ("\n".join(actions) if actions else "No active positions."))
+    return actions
+
+
+def check_auto_squareoff():
+    bg = get_bg_state()
+    now_ist = datetime.now(IST)
+    if now_ist >= now_ist.replace(hour=15, minute=15, second=0, microsecond=0) and not bg.get("auto_sq_done", False):
+        bg["auto_sq_done"] = True
