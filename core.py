@@ -298,43 +298,37 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
     return log
 
 
+def _square_off_single_position(p: dict):
+    net_qty = int(p.get("quantity", 0))
+    if net_qty == 0:
+        return None
+    side = "SELL" if net_qty > 0 else "BUY"
+    payload = {
+        "quantity": abs(net_qty),
+        "product": p["product"],
+        "validity": "DAY",
+        "price": 0.0,
+        "tag": "KILL_SWITCH",
+        "instrument_token": p["instrument_token"],
+        "order_type": "MARKET",
+        "transaction_type": side,
+        "disclosed_quantity": 0,
+        "trigger_price": 0.0,
+        "is_amo": False,
+    }
+    oid = _send_proxy_order(payload)
+    return f"Squared Off {p.get('trading_symbol')} ({side} {abs(net_qty)}) -> ID:{oid}"
+
+
 def emergency_exit_all():
     bg = get_bg_state()
     api_host = "api" + ".upstox.com"
     hdrs = _upstox_headers()
     actions = list()
     try:
-        book = (
-            requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10)
-            .json()
-            .get("data")
-            or list()
-        )
+        resp_book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10)
+        book = resp_book.json().get("data") or list()
         for o in book:
             if o.get("status") in ("open", "trigger pending", "validation pending"):
                 oid = o["order_id"]
-                requests.delete(
-                    f"https://{api_host}/v2/order/cancel?order_id={oid}",
-                    headers=hdrs,
-                    proxies=PROXIES,
-                    timeout=10,
-                )
-                actions.append(f"Cancelled Order {oid} ({o.get('trading_symbol')})")
-    except Exception as e:
-        actions.append(f"Cancel Book Error: {e}")
-    time.sleep(1.0)
-    try:
-        pos = (
-            requests.get(
-                f"https://{api_host}/v2/portfolio/short-term-positions",
-                headers=hdrs,
-                proxies=PROXIES,
-                timeout=10,
-            )
-            .json()
-            .get("data")
-            or list()
-        )
-        for p in pos:
-            net_qty = int(p.get("quantity", 0))
-            if net_qty != 0:
+                requests.delete(f"https://{api_host}/v2/order/cancel?order_id={oid}", headers=hdrs, proxies=PROXIES, timeout=10)
