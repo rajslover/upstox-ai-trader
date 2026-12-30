@@ -2,35 +2,100 @@ import requests
 import streamlit as st
 import pandas as pd
 import upstox_client
-from core import get_api_client, emergency_exit_all, STOCKS, INDICES
+from datetime import datetime
+from core import IST, get_api_client, emergency_exit_all, STOCKS, INDICES, get_bg_state
 from optchain import get_fo_underlyings, get_option_chain_data
 from scanner import run_backtest
-from research import get_seasonality_matrix, compare_stocks_fundamentals
+from research import (
+    get_seasonality_matrix, get_weekday_seasonality,
+    compare_stocks_fundamentals, resolve_nse_equity_key
+)
 
 def show_research_tab():
-    st.subheader("🧠 AI Deep Stock Research & Seasonality Matrix")
+    st.subheader("🧠 AI Deep Stock Research & Watchlist Bridge")
     if not st.session_state.get("tok"):
         st.warning("Please configure your Upstox Access Token first.")
         return
-    r_tab1, r_tab2 = st.tabs(["📅 5-Year Monthly Seasonality", "⚖️ Fundamental Stock Comparison"])
+
+    bg = get_bg_state()
+    if "custom_stocks" not in bg:
+        bg["custom_stocks"] = {}
+
+    universe = {**INDICES, **STOCKS, **bg["custom_stocks"]}
+    r_tab1, r_tab2, r_tab3 = st.tabs([
+        "📆 Weekly Edge & Watchlist",
+        "📅 5-Year Monthly Seasonality",
+        "⚖️ Fundamental Comparison"
+    ])
+
     with r_tab1:
-        universe = {**INDICES, **STOCKS}
-        s_sym = st.selectbox("Select Index or Stock", list(universe.keys()), key="seas_sym")
-        if st.button("📊 Analyze Monthly Seasonality", type="primary"):
-            with st.spinner("Analyzing 5 years of monthly data..."):
+        w1, w2 = st.columns([2, 1])
+        w_sym = w1.selectbox("Select Preset Index or Stock", list(universe.keys()), key="wk_sym")
+        custom_w = w2.text_input("Or Type Custom NSE Stock (e.g. HAL, IRCTC)", key="cust_w").strip().upper()
+        active_sym = custom_w if custom_w else w_sym
+
+        c_btn1, c_btn2 = st.columns(2)
+        if c_btn1.button("📆 Analyze Mon–Fri Pattern", type="primary", use_container_width=True):
+            with st.spinner(f"Analyzing weekday edge for {active_sym}..."):
                 try:
-                    seas_df = get_seasonality_matrix(universe[s_sym])
-                    st.dataframe(seas_df, use_container_width=True, hide_index=True) if not seas_df.empty else st.info("Insufficient data.")
+                    t_key = resolve_nse_equity_key(custom_w) if custom_w else universe[w_sym]
+                    if not t_key:
+                        st.error(f"Could not find NSE equity instrument for '{custom_w}'.")
+                    else:
+                        wk_df = get_weekday_seasonality(t_key)
+                        if wk_df.empty:
+                            st.info("Insufficient historical data.")
+                        else:
+                            # Highlight Next Trading Day (Thursday) Edge automatically
+                            thu_row = wk_df[wk_df["Weekday"] == "Thursday"]
+                            if not thu_row.empty:
+                                r = thu_row.iloc[0]
+                                st.success(f"🎯 **Thursday Live Edge ({active_sym}):** Win Rate **{r['Win Rate (%)']}%** | Avg Move **{r['Avg Move (%)']}%** | Bias: **{r['Day Bias']}**")
+                            st.dataframe(wk_df, use_container_width=True, hide_index=True)
+                except Exception as e:
+                    st.error(f"Weekday Pattern Error: {e}")
+
+        if c_btn2.button(f"➕ Add '{active_sym}' to Live Algo Scanner", use_container_width=True):
+            if custom_w:
+                t_key = resolve_nse_equity_key(custom_w)
+                if t_key:
+                    bg["custom_stocks"][custom_w] = t_key
+                    st.success(f"✅ '{custom_w}' added to 24/7 Live Algo Scanner Watchlist!")
+                else:
+                    st.error(f"Symbol '{custom_w}' not found on NSE.")
+            else:
+                st.info(f"'{w_sym}' is already active in your Live Algo Scanner!")
+
+        if bg["custom_stocks"]:
+            st.caption(f"Active Custom Watchlist in Scanner: **{', '.join(bg['custom_stocks'].keys())}**")
+
+    with r_tab2:
+        c1, c2 = st.columns([2, 1])
+        s_sym = c1.selectbox("Select Index or Stock", list(universe.keys()), key="seas_sym")
+        custom_m = c2.text_input("Or Type Custom NSE Stock (e.g. BEL)", key="cust_m").strip().upper()
+        if st.button("📊 Analyze 5-Year Monthly Seasonality", type="primary"):
+            with st.spinner("Analyzing 5 years of monthly candles..."):
+                try:
+                    t_key = resolve_nse_equity_key(custom_m) if custom_m else universe[s_sym]
+                    if not t_key:
+                        st.error(f"Symbol '{custom_m}' not found.")
+                    else:
+                        seas_df = get_seasonality_matrix(t_key)
+                        st.dataframe(seas_df, use_container_width=True, hide_index=True) if not seas_df.empty else st.info("Insufficient data.")
                 except Exception as e:
                     st.error(f"Seasonality Error: {e}")
-    with r_tab2:
+
+    with r_tab3:
         c1, c2 = st.columns(2)
-        st1 = c1.selectbox("Stock A", list(STOCKS.keys()), index=0)
-        st2 = c2.selectbox("Stock B", list(STOCKS.keys()), index=1)
+        st1 = c1.selectbox("Preset Stock A", list(STOCKS.keys()), index=0)
+        cust_a = c1.text_input("Or Custom Stock A (e.g. HAL)", key="fa").strip().upper()
+        st2 = c2.selectbox("Preset Stock B", list(STOCKS.keys()), index=1)
+        cust_b = c2.text_input("Or Custom Stock B (e.g. BEL)", key="fb").strip().upper()
+        sym_a, sym_b = (cust_a if cust_a else st1), (cust_b if cust_b else st2)
         if st.button("🔍 Compare Fundamentals", type="primary"):
-            with st.spinner(f"Fetching fundamentals for {st1} vs {st2}..."):
+            with st.spinner(f"Fetching fundamentals for {sym_a} vs {sym_b}..."):
                 try:
-                    st.dataframe(compare_stocks_fundamentals(st1, st2), use_container_width=True, hide_index=True)
+                    st.dataframe(compare_stocks_fundamentals(sym_a, sym_b), use_container_width=True, hide_index=True)
                 except Exception as e:
                     st.error(f"Fundamental Error: {e}")
 
@@ -87,9 +152,9 @@ def show_port_tab():
         st.divider()
         st.subheader("🏦 Demat Holdings (Delivery Portfolio)")
         h_res = requests.get(f"https://{api_host}/v2/portfolio/long-term-holdings", headers=hdrs, timeout=10).json()
-        holdings = h_res.get("data") or []
+        holdings = h_res.get("data") or list()
         if holdings:
-            hold_rows, tot_inv, tot_val = [], 0.0, 0.0
+            hold_rows, tot_inv, tot_val = list(), 0.0, 0.0
             for h in holdings:
                 qty = int(h.get("quantity", 0) or 0)
                 avg_p = float(h.get("average_price", 0.0) or 0.0)
@@ -113,56 +178,15 @@ def show_port_tab():
         st.divider()
         st.subheader("📈 Today's Open Positions & Order Book")
         client = get_api_client()
-        positions = upstox_client.PortfolioApi(client).get_positions(api_version="2.0").data or []
+        positions = upstox_client.PortfolioApi(client).get_positions(api_version="2.0").data or list()
         if positions:
             pos_rows = [{"Symbol": p.trading_symbol, "Product": p.product, "Net Qty": p.quantity, "Avg": round(float(p.average_price or 0), 2), "LTP": round(float(p.last_price or 0), 2), "MTM (₹)": round(float(p.pnl or 0), 2)} for p in positions]
             st.dataframe(pd.DataFrame(pos_rows), use_container_width=True, hide_index=True)
         else:
             st.info("No open positions found today.")
 
-        orders = upstox_client.OrderApi(client).get_order_book(api_version="2.0").data or []
+        orders = upstox_client.OrderApi(client).get_order_book(api_version="2.0").data or list()
         if orders:
             ord_rows = [{"Time": o.order_timestamp, "Symbol": o.trading_symbol, "Side": o.transaction_type, "Type": o.order_type, "Qty": o.quantity, "Price": o.price, "Status": o.status} for o in orders]
             st.dataframe(pd.DataFrame(ord_rows), use_container_width=True, hide_index=True)
         else:
-            st.caption("No orders placed today.")
-    except Exception as e:
-        st.error(f"Portfolio & Funds Fetch Error: {e}")
-
-def show_bt_tab():
-    st.subheader("⏪ 90-Day Strategy Backtester")
-    if not st.session_state.get("tok"):
-        st.warning("Please configure your Upstox Access Token first.")
-        return
-    universe = {**INDICES, **STOCKS}
-    c1, c2, c3 = st.columns(3)
-    sym = c1.selectbox("Select Asset", list(universe.keys()))
-    dev_t = c2.number_input("25-MA Deviation (%)", value=-5.0, step=0.5)
-    rsi_t = c3.number_input("Max RSI (14)", value=35.0, step=1.0)
-    c4, c5 = st.columns(2)
-    sl_p = c4.number_input("Stop-Loss (%)", value=2.5, step=0.5)
-    rr = c5.number_input("Risk:Reward Ratio", value=2.0, step=0.5)
-    if st.button("🚀 Run 90-Day Backtest", type="primary", use_container_width=True):
-        with st.spinner("Simulating 90 days..."):
-            try:
-                bt_df = run_backtest(universe[sym], dev_t, rsi_t, sl_p, rr)
-                if bt_df.empty:
-                    st.info("No signals triggered in last 90 days.")
-                else:
-                    win_rate = (len(bt_df[bt_df["PnL %"] > 0]) / len(bt_df)) * 100
-                    m1, m2, m3 = st.columns(3)
-                    m1.metric("Total Signals", len(bt_df))
-                    m2.metric("Win Rate", f"{win_rate:.1f}%")
-                    m3.metric("Net Return", f"{bt_df['PnL %'].sum():.2f}%")
-                    st.dataframe(bt_df, use_container_width=True, hide_index=True)
-            except Exception as e:
-                st.error(f"Backtest Error: {e}")
-
-def show_logs_tab():
-    st.subheader("📜 QuantX Pro Audit & Execution Logs")
-    logs = st.session_state.get("logs", [])
-    if logs:
-        for entry in logs:
-            st.code(entry, language="text")
-    else:
-        st.caption("No execution logs recorded in this session yet.")
