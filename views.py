@@ -56,7 +56,8 @@ def render():
                 "client_id": api_key.strip(),
                 "redirect_uri": "https://127.0.0.1"
             })
-            auth_domain = "https://upstox.com"
+            auth_domain = "api" + ".upstox.com"
+
             auth_path = "/v2/login/authorization/dialog"
             login_url = f"https://{auth_domain}{auth_path}?{q}"
             st.markdown(f"👉 **[Step 1: Click Here to Login to Upstox]({login_url})**")
@@ -66,7 +67,7 @@ def render():
         if st.button("Generate & Save Daily Access Token", type="primary"):
             if api_key and api_secret and auth_code:
                 try:
-                    res = upstox_client.LoginApi().token(
+                    res = uptox_client.LoginApi().token(
                         api_version="2.0", code=auth_code.strip(),
                         client_id=api_key.strip(), client_secret=api_secret.strip(),
                         redirect_uri="https://127.0.0.1", grant_type="authorization_code"
