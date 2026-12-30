@@ -7,6 +7,9 @@ IST = pytz.timezone("Asia/Kolkata")
 TODAY = datetime.now(IST).strftime("%Y-%m-%d")
 TOKEN_FILE = "daily_token.json"
 
+PROXY_URL = "http://2.57.20"
+PROXIES = {"http": PROXY_URL, "https": PROXY_URL}
+
 INDICES = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank"}
 STOCKS = {
     "RELIANCE": "NSE_EQ|INE002A01018", "TCS": "NSE_EQ|INE467B01029", "HDFCBANK": "NSE_EQ|INE040A01034",
@@ -52,12 +55,19 @@ def send_telegram(msg: str):
 def get_api_client(access_token: str = None):
     cfg = upstox_client.Configuration()
     cfg.access_token = (access_token or st.session_state.get("tok", "")).strip()
-    cfg.proxy = "http://ktqmcsme:se2y5l4tybos@2.57.20.2:6983"
     return upstox_client.ApiClient(cfg)
 
-    cfg = upstox_client.Configuration()
-    cfg.access_token = (access_token or st.session_state.get("tok", "")).strip()
-    return upstox_client.ApiClient(cfg)
+def _upstox_headers():
+    tok = st.session_state.get("tok", "").strip()
+    return {"accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {tok}"}
+
+def _send_proxy_order(payload: dict):
+    api_host = "api" + ".upstox.com"
+    r = requests.post(f"https://{api_host}/v2/order/place", headers=_upstox_headers(), json=payload, proxies=PROXIES, timeout=15)
+    data = r.json()
+    if r.status_code != 200 or data.get("status") != "success":
+        raise Exception(f"({r.status_code}) {data}")
+    return data["data"]["order_id"]
 
 @st.cache_data(ttl=3600, show_spinner="Downloading NSE F&O Master...")
 def cached_fo():
@@ -83,30 +93,37 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
         log = f"[{ts}] [PAPER] BUY {symbol} ({qty} Qty) | Limit: ₹{entry_limit} | SL: ₹{sl_trigger} | Target: ₹{tgt_limit}"
         send_telegram(log)
         return log
-    res_ent = order_api.place_order(upstox_client.PlaceOrderRequest(quantity=int(qty), product=prod, validity="DAY", price=entry_limit, tag=f"{tag}_ENT", instrument_token=inst_key, order_type="LIMIT", transaction_type="BUY", disclosed_quantity=0, trigger_price=0.0, is_amo=False), api_version="2.0")
-    res_sl = order_api.place_order(upstox_client.PlaceOrderRequest(quantity=int(qty), product=prod, validity="DAY", price=sl_limit, tag=f"{tag}_SL", instrument_token=inst_key, order_type="SL", transaction_type="SELL", disclosed_quantity=0, trigger_price=sl_trigger, is_amo=False), api_version="2.0")
-    res_tgt = order_api.place_order(upstox_client.PlaceOrderRequest(quantity=int(qty), product=prod, validity="DAY", price=tgt_limit, tag=f"{tag}_TGT", instrument_token=inst_key, order_type="LIMIT", transaction_type="SELL", disclosed_quantity=0, trigger_price=0.0, is_amo=False), api_version="2.0")
-    log = f"[{ts}] [LIVE] BUY {symbol} ({qty} Qty) @ ₹{entry_limit} | IDs -> Ent:{res_ent.data.order_id} | SL:{res_sl.data.order_id} | Tgt:{res_tgt.data.order_id}"
+
+    base = {"quantity": int(qty), "product": prod, "validity": "DAY", "instrument_token": inst_key, "disclosed_quantity": 0, "is_amo": False}
+    id_ent = _send_proxy_order({**base, "price": entry_limit, "tag": f"{tag}_ENT", "order_type": "LIMIT", "transaction_type": "BUY", "trigger_price": 0.0})
+    id_sl = _send_proxy_order({**base, "price": sl_limit, "tag": f"{tag}_SL", "order_type": "SL", "transaction_type": "SELL", "trigger_price": sl_trigger})
+    id_tgt = _send_proxy_order({**base, "price": tgt_limit, "tag": f"{tag}_TGT", "order_type": "LIMIT", "transaction_type": "SELL", "trigger_price": 0.0})
+
+    log = f"[{ts}] [LIVE] BUY {symbol} ({qty} Qty) @ ₹{entry_limit} | IDs -> Ent:{id_ent} | SL:{id_sl} | Tgt:{id_tgt}"
     send_telegram(log)
     return log
 
 def emergency_exit_all():
-    client = get_api_client()
-    order_api, port_api, actions = upstox_client.OrderApi(client), upstox_client.PortfolioApi(client), []
+    api_host = "api" + ".upstox.com"
+    hdrs = _upstox_headers()
+    actions = []
     try:
-        for o in (order_api.get_order_book(api_version="2.0").data or []):
-            if o.status in ("open", "trigger pending", "validation pending"):
-                order_api.cancel_order(order_id=o.order_id, api_version="2.0")
-                actions.append(f"Cancelled Order {o.order_id} ({o.trading_symbol})")
+        book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or []
+        for o in book:
+            if o.get("status") in ("open", "trigger pending", "validation pending"):
+                oid = o["order_id"]
+                requests.delete(f"https://{api_host}/v2/order/cancel?order_id={oid}", headers=hdrs, proxies=PROXIES, timeout=10)
+                actions.append(f"Cancelled Order {oid} ({o.get('trading_symbol')})")
     except Exception as e:
         actions.append(f"Cancel Book Error: {e}")
     try:
-        for p in (port_api.get_positions(api_version="2.0").data or []):
-            net_qty = int(p.quantity)
+        pos = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or []
+        for p in pos:
+            net_qty = int(p.get("quantity", 0))
             if net_qty != 0:
                 side = "SELL" if net_qty > 0 else "BUY"
-                res = order_api.place_order(upstox_client.PlaceOrderRequest(quantity=abs(net_qty), product=p.product, validity="DAY", price=0.0, tag="KILL_SWITCH", instrument_token=p.instrument_token, order_type="MARKET", transaction_type=side, disclosed_quantity=0, trigger_price=0.0, is_amo=False), api_version="2.0")
-                actions.append(f"Squared Off {p.trading_symbol} ({side} {abs(net_qty)}) -> ID:{res.data.order_id}")
+                oid = _send_proxy_order({"quantity": abs(net_qty), "product": p["product"], "validity": "DAY", "price": 0.0, "tag": "KILL_SWITCH", "instrument_token": p["instrument_token"], "order_type": "MARKET", "transaction_type": side, "disclosed_quantity": 0, "trigger_price": 0.0, "is_amo": False})
+                actions.append(f"Squared Off {p.get('trading_symbol')} ({side} {abs(net_qty)}) -> ID:{oid}")
     except Exception as e:
         actions.append(f"Square-Off Error: {e}")
     st.session_state.bot_running = False
@@ -143,8 +160,7 @@ def process_telegram_commands():
                 send_telegram(f"Status: {state_str}\nExecuted Today: {len(st.session_state.get('exec_syms', []))} trades")
             elif cmd == "/balance":
                 api_host = "api" + ".upstox.com"
-                hdrs = {"accept": "application/json", "Authorization": f"Bearer {st.session_state.get('tok', '').strip()}"}
-                eq = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=hdrs, timeout=8).json().get("data", {}).get("equity", {})
+                eq = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=_upstox_headers(), timeout=8).json().get("data", {}).get("equity", {})
                 send_telegram(f"💰 Available Capital: ₹{float(eq.get('available_margin', 0) or 0):,.2f}\n🔒 Used Margin: ₹{float(eq.get('used_margin', 0) or 0):,.2f}")
             elif cmd == "/positions":
                 pos = upstox_client.PortfolioApi(get_api_client()).get_positions(api_version="2.0").data or []
