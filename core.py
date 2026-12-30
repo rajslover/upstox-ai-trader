@@ -13,9 +13,16 @@ p_ip = "2.57" + ".20.2"
 p_port = "6983"
 PROXY_URL = f"http://{p_user}:{p_pass}@{p_ip}:{p_port}"
 PROXIES = {"http": PROXY_URL, "https": PROXY_URL}
-PROXIES = {"http": PROXY_URL, "https": PROXY_URL}
 
-INDICES = {"NIFTY 50": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank"}
+INDICES = {
+    "NIFTY 50": "NSE_INDEX|Nifty 50",
+    "BANKNIFTY": "NSE_INDEX|Nifty Bank",
+    "FINNIFTY": "NSE_INDEX|Nifty Fin Service",
+    "MIDCPNIFTY": "NSE_INDEX|NIFTY MID SELECT",
+    "SENSEX": "BSE_INDEX|SENSEX",
+    "BANKEX": "BSE_INDEX|BANKEX",
+}
+
 STOCKS = {
     "RELIANCE": "NSE_EQ|INE002A01018", "TCS": "NSE_EQ|INE467B01029", "HDFCBANK": "NSE_EQ|INE040A01034",
     "ICICIBANK": "NSE_EQ|INE090A01021", "INFY": "NSE_EQ|INE009A01021", "SBIN": "NSE_EQ|INE062A01020",
@@ -74,16 +81,34 @@ def _send_proxy_order(payload: dict):
         raise Exception(f"({r.status_code}) {data}")
     return data["data"]["order_id"]
 
-@st.cache_data(ttl=3600, show_spinner="Downloading NSE F&O Master...")
+@st.cache_data(ttl=3600, show_spinner="Downloading NSE & BSE F&O Masters...")
 def cached_fo():
     fo_domain = "assets" + ".upstox.com"
-    resp = requests.get(f"https://{fo_domain}/market-quote/instruments/exchange/NSE.json.gz", timeout=25)
-    raw = json.loads(gzip.decompress(resp.content))
-    return [x for x in raw if x.get("segment") == "NSE_FO" and x.get("instrument_type") in ("CE", "PE")]
+    out = []
+    for exch, seg in [("NSE", "NSE_FO"), ("BSE", "BSE_FO")]:
+        try:
+            resp = requests.get(f"https://{fo_domain}/market-quote/instruments/exchange/{exch}.json.gz", timeout=25)
+            raw = json.loads(gzip.decompress(resp.content))
+            out.extend([x for x in raw if x.get("segment") == seg and x.get("instrument_type") in ("CE", "PE")])
+        except Exception:
+            pass
+    return out
 
 def get_opt(underlying: str, spot: float, opt_type: str):
-    nm = "NIFTY" if "NIFTY 50" in underlying else ("BANKNIFTY" if "BANKNIFTY" in underlying else underlying)
-    fo_list = [x for x in cached_fo() if (x.get("name") == nm or x.get("underlying_symbol") == nm) and x.get("instrument_type") == opt_type]
+    nm_map = {
+        "NIFTY 50": "NIFTY",
+        "BANKNIFTY": "BANKNIFTY",
+        "FINNIFTY": "FINNIFTY",
+        "MIDCPNIFTY": "MIDCPNIFTY",
+        "SENSEX": "SENSEX",
+        "BANKEX": "BANKEX",
+    }
+    nm = nm_map.get(underlying, underlying)
+    fo_list = [
+        x for x in cached_fo()
+        if (x.get("name") == nm or x.get("underlying_symbol") == nm)
+        and x.get("instrument_type") == opt_type
+    ]
     if not fo_list:
         return None
     strikes = sorted(list({float(x["strike_price"]) for x in fo_list}))
@@ -174,10 +199,3 @@ def process_telegram_commands():
             elif cmd == "/start_bot":
                 st.session_state.bot_running = True
                 send_telegram("▶️ Remote Command: QuantX Pro Engine STARTED!")
-            elif cmd == "/stop_bot":
-                st.session_state.bot_running = False
-                send_telegram("⏹️ Remote Command: QuantX Pro Engine STOPPED!")
-            elif cmd == "/kill":
-                emergency_exit_all()
-    except Exception:
-        pass
