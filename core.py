@@ -195,3 +195,36 @@ def process_telegram_commands():
                 send_telegram("📈 Positions:\n" + ("\n".join(active) if active else "None"))
             elif cmd == "/start_bot":
                 bg["running"] = True
+                send_telegram("▶️ QuantX Pro 24/7 BG Engine STARTED!")
+            elif cmd == "/stop_bot":
+                bg["running"] = False
+                send_telegram("⏹️ QuantX Pro 24/7 BG Engine STOPPED!")
+            elif cmd == "/kill":
+                emergency_exit_all()
+    except Exception:
+        pass
+
+def start_background_daemon():
+    bg = get_bg_state()
+    if bg.get("thread_started"):
+        return
+    bg["thread_started"] = True
+    def _loop():
+        from scanner import run_live_scanner
+        last_scan_ts = 0
+        while True:
+            try:
+                process_telegram_commands()
+                if bg.get("running") and _active_token():
+                    if time.time() - last_scan_ts >= 60:
+                        last_scan_ts = time.time()
+                        p = bg.get("params", {})
+                        if p.get("auto_sq") and p.get("mode") == "Live Trading (Real Money)":
+                            check_auto_squareoff()
+                        df = run_live_scanner(p)
+                        if df is not None and not df.empty:
+                            bg["last_scan"] = df
+            except Exception as e:
+                bg["logs"].insert(0, f"[BG ERR] {e}")
+            time.sleep(10)
+    threading.Thread(target=_loop, daemon=True).start()
