@@ -103,7 +103,6 @@ def get_opt(underlying: str, spot: float, opt_type: str):
 
 def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_price, tgt_price, tag="QX"):
     ts = datetime.now(IST).strftime("%H:%M:%S")
-    # 0.2% buffer on LIMIT entry to ensure fill while protecting against slippage
     entry_limit = round(ltp * 1.002, 1)
     sl_trigger = round(sl_price, 1)
     sl_limit = round(sl_price * 0.995, 1)
@@ -155,7 +154,6 @@ def emergency_exit_all():
     port_api = upstox_client.PortfolioApi(client)
     actions = []
 
-    # 1. Cancel all open/trigger-pending orders
     try:
         book = order_api.get_order_book(api_version="2.0").data or []
         for o in book:
@@ -165,7 +163,6 @@ def emergency_exit_all():
     except Exception as e:
         actions.append(f"Cancel Book Error: {e}")
 
-    # 2. Square off open positions
     try:
         positions = port_api.get_positions(api_version="2.0").data or []
         for p in positions:
