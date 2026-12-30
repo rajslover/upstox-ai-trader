@@ -336,3 +336,5 @@ def emergency_exit_all():
             or list()
         )
         for p in pos:
+            net_qty = int(p.get("quantity", 0))
+            if net_qty != 0:
