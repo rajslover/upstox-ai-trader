@@ -7,7 +7,7 @@ IST = pytz.timezone("Asia/Kolkata")
 TODAY = datetime.now(IST).strftime("%Y-%m-%d")
 TOKEN_FILE = "daily_token.json"
 
-p_user, p_pass, p_ip, p_port = "ktqmcsme", "se2y5l4tybos", "2.57" + ".20.2", "6983"
+p_user, p_pass, p_ip, p_port = "ktqmcsme", "Rajkumar86", "2.57" + ".20.2", "6983"
 PROXY_URL = f"http://{p_user}:{p_pass}@{p_ip}:{p_port}"
 PROXIES = {"http": PROXY_URL, "https": PROXY_URL}
 
