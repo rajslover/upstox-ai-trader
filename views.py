@@ -56,10 +56,9 @@ def render():
                 "client_id": api_key.strip(),
                 "redirect_uri": "https://127.0.0.1"
             })
-            host = "https://upstox.com"
-            path = "/v2/login/authorization/dialog"
-            login_url = f"https://{host}{path}?{q}"
-
+            auth_domain = "https://upstox.com"
+            auth_path = "/v2/login/authorization/dialog"
+            login_url = f"https://{auth_domain}{auth_path}?{q}"
             st.markdown(f"👉 **[Step 1: Click Here to Login to Upstox]({login_url})**")
             st.caption("Copy the `code=...` parameter from the redirected localhost URL bar and paste it below.")
 
@@ -214,5 +213,3 @@ def render():
         show_port_tab()
     with t_bt:
         show_bt_tab()
-    with t_logs:
-        show_logs_tab()
