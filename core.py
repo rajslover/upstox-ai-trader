@@ -13,7 +13,10 @@ IST = pytz.timezone("Asia/Kolkata")
 TODAY = datetime.now(IST).strftime("%Y-%m-%d")
 TOKEN_FILE = "daily_token.json"
 
-p_user, p_pass, p_ip, p_port = "ktqmcsme", "Rajkumar86", "2.57" + ".20.2", "6983"
+p_user = "ktqmcsme"
+p_pass = "Rajkumar86"
+p_ip = "2.57" + ".20.2"
+p_port = "6983"
 PROXY_URL = f"http://{p_user}:{p_pass}@{p_ip}:{p_port}"
 PROXIES = {"http": PROXY_URL, "https": PROXY_URL}
 
@@ -131,11 +134,9 @@ def send_telegram(msg: str):
     if bot_tok and chat_id:
         try:
             tg_domain = "api" + ".telegram.org"
-            requests.post(
-                f"https://{tg_domain}/bot{bot_tok}/sendMessage",
-                json={"chat_id": chat_id, "text": f"QuantX Pro:\n{msg}"},
-                timeout=5,
-            )
+            url = f"https://{tg_domain}/bot{bot_tok}/sendMessage"
+            body = {"chat_id": chat_id, "text": f"QuantX Pro:\n{msg}"}
+            requests.post(url, json=body, timeout=5)
         except Exception:
             pass
 
@@ -156,20 +157,16 @@ def _upstox_headers(access_token: str = None):
 
 def _send_proxy_order(payload: dict):
     api_host = "api" + ".upstox.com"
-    r = requests.post(
-        f"https://{api_host}/v2/order/place",
-        headers=_upstox_headers(),
-        json=payload,
-        proxies=PROXIES,
-        timeout=15,
-    )
+    url = f"https://{api_host}/v2/order/place"
+    hdrs = _upstox_headers()
+    r = requests.post(url, headers=hdrs, json=payload, proxies=PROXIES, timeout=15)
     data = r.json()
     if r.status_code != 200 or data.get("status") != "success":
         raise Exception(f"({r.status_code}) {data}")
     return data["data"]["order_id"]
 
 
-@st.cache_data(ttl=3600, show_spinner="Loading NSE, BSE, MCX & Forex Masters...")
+@st.cache_data(ttl=3600, show_spinner="Loading NSE, BSE, MCX & Forex...")
 def cached_fo():
     fo_domain = "assets" + ".upstox.com"
     out = list()
@@ -179,21 +176,15 @@ def cached_fo():
         ("MCX", "MCX_FO"),
         ("NSE", "NCD_FO"),
     ]
+    valid_types = ("CE", "PE", "FUT", "FUTCOM", "FUTCUR")
     for exch, seg in targets:
         try:
-            resp = requests.get(
-                f"https://{fo_domain}/market-quote/instruments/exchange/{exch}.json.gz",
-                timeout=25,
-            )
+            u = f"https://{fo_domain}/market-quote/instruments/exchange/{exch}.json.gz"
+            resp = requests.get(u, timeout=25)
             raw = json.loads(gzip.decompress(resp.content))
-            out.extend(
-                [
-                    x
-                    for x in raw
-                    if x.get("segment") == seg
-                    and x.get("instrument_type") in ("CE", "PE", "FUT", "FUTCOM", "FUTCUR")
-                ]
-            )
+            for x in raw:
+                if x.get("segment") == seg and x.get("instrument_type") in valid_types:
+                    out.append(x)
         except Exception:
             pass
     return out
@@ -218,9 +209,9 @@ def get_opt(underlying: str, spot: float, opt_type: str):
     if not fo_list:
         return None
     strikes = sorted(list({float(x["strike_price"]) for x in fo_list}))
-    atm_strike = min(strikes, key=lambda s: abs(s - spot))
+    atm = min(strikes, key=lambda s: abs(s - spot))
     matches = sorted(
-        [x for x in fo_list if float(x["strike_price"]) == atm_strike],
+        [x for x in fo_list if float(x["strike_price"]) == atm],
         key=lambda x: x.get("expiry", 0),
     )
     return matches[0] if matches else None
@@ -245,11 +236,12 @@ def get_nearest_future(underlying: str):
         "JPY/INR": "JPYINR",
     }
     nm = nm_map.get(underlying, underlying)
+    fut_types = ("FUT", "FUTCOM", "FUTCUR")
     futs = [
         x
         for x in cached_fo()
         if (x.get("name") == nm or x.get("underlying_symbol") == nm)
-        and x.get("instrument_type") in ("FUT", "FUTCOM", "FUTCUR")
+        and x.get("instrument_type") in fut_types
     ]
     if not futs:
         return None
@@ -259,9 +251,10 @@ def get_nearest_future(underlying: str):
 
 def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_price, tgt_price, tag="QX"):
     ts = datetime.now(IST).strftime("%H:%M:%S")
-    sl_trigger, sl_limit = round(sl_price, 1), round(sl_price * 0.995, 1)
+    sl_trig = round(sl_price, 1)
+    sl_lim = round(sl_price * 0.995, 1)
     if mode == "Paper Trading (Safe)":
-        log = f"[{ts}] [PAPER] BUY {symbol} ({qty} Qty) @ Rs.{ltp} | SL: Rs.{sl_trigger} | Tgt: Rs.{round(tgt_price, 1)}"
+        log = f"[{ts}] [PAPER] BUY {symbol} ({qty}) @ Rs.{ltp} | SL:{sl_trig} | Tgt:{round(tgt_price, 1)}"
         send_telegram(log)
         return log
     base = {
@@ -272,52 +265,28 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
         "disclosed_quantity": 0,
         "is_amo": False,
     }
-    id_ent = _send_proxy_order(
-        {
-            **base,
-            "price": 0.0,
-            "tag": f"{tag}_ENT",
-            "order_type": "MARKET",
-            "transaction_type": "BUY",
-            "trigger_price": 0.0,
-        }
-    )
+    ent_pay = {
+        **base,
+        "price": 0.0,
+        "tag": f"{tag}_ENT",
+        "order_type": "MARKET",
+        "transaction_type": "BUY",
+        "trigger_price": 0.0,
+    }
+    id_ent = _send_proxy_order(ent_pay)
     time.sleep(1.5)
-    id_sl = _send_proxy_order(
-        {
-            **base,
-            "price": sl_limit,
-            "tag": f"{tag}_SL",
-            "order_type": "SL",
-            "transaction_type": "SELL",
-            "trigger_price": sl_trigger,
-        }
-    )
-    log = f"[{ts}] [LIVE] BUY {symbol} ({qty} Qty) @ MKT | IDs -> Ent:{id_ent} | SL:{id_sl} | Tgt:Rs.{round(tgt_price, 1)}"
+    sl_pay = {
+        **base,
+        "price": sl_lim,
+        "tag": f"{tag}_SL",
+        "order_type": "SL",
+        "transaction_type": "SELL",
+        "trigger_price": sl_trig,
+    }
+    id_sl = _send_proxy_order(sl_pay)
+    log = f"[{ts}] [LIVE] BUY {symbol} ({qty}) | Ent:{id_ent} | SL:{id_sl} | Tgt:{round(tgt_price, 1)}"
     send_telegram(log)
     return log
-
-
-def _square_off_single_position(p: dict):
-    net_qty = int(p.get("quantity", 0))
-    if net_qty == 0:
-        return None
-    side = "SELL" if net_qty > 0 else "BUY"
-    payload = {
-        "quantity": abs(net_qty),
-        "product": p["product"],
-        "validity": "DAY",
-        "price": 0.0,
-        "tag": "KILL_SWITCH",
-        "instrument_token": p["instrument_token"],
-        "order_type": "MARKET",
-        "transaction_type": side,
-        "disclosed_quantity": 0,
-        "trigger_price": 0.0,
-        "is_amo": False,
-    }
-    oid = _send_proxy_order(payload)
-    return f"Squared Off {p.get('trading_symbol')} ({side} {abs(net_qty)}) -> ID:{oid}"
 
 
 def emergency_exit_all():
@@ -325,10 +294,32 @@ def emergency_exit_all():
     api_host = "api" + ".upstox.com"
     hdrs = _upstox_headers()
     actions = list()
+    pending = ("open", "trigger pending", "validation pending")
     try:
-        resp_book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10)
-        book = resp_book.json().get("data") or list()
+        u_book = f"https://{api_host}/v2/order/retrieve-all"
+        book = requests.get(u_book, headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
         for o in book:
-            if o.get("status") in ("open", "trigger pending", "validation pending"):
+            if o.get("status") in pending:
                 oid = o["order_id"]
-                requests.delete(f"https://{api_host}/v2/order/cancel?order_id={oid}", headers=hdrs, proxies=PROXIES, timeout=10)
+                u_can = f"https://{api_host}/v2/order/cancel?order_id={oid}"
+                requests.delete(u_can, headers=hdrs, proxies=PROXIES, timeout=10)
+                actions.append(f"Cancelled Order {oid}")
+    except Exception as e:
+        actions.append(f"Cancel Error: {e}")
+    time.sleep(1.0)
+    try:
+        u_pos = f"https://{api_host}/v2/portfolio/short-term-positions"
+        pos = requests.get(u_pos, headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
+        for p in pos:
+            net_qty = int(p.get("quantity", 0))
+            if net_qty != 0:
+                side = "SELL" if net_qty > 0 else "BUY"
+                sq_pay = {
+                    "quantity": abs(net_qty),
+                    "product": p["product"],
+                    "validity": "DAY",
+                    "price": 0.0,
+                    "tag": "KILL_SWITCH",
+                    "instrument_token": p["instrument_token"],
+                    "order_type": "MARKET",
+                    "transaction_type": side,
