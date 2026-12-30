@@ -1,4 +1,4 @@
-import os, gzip, json, time, requests, pytz
+import os, gzip, json, time, threading, requests, pytz
 import streamlit as st
 import upstox_client
 from datetime import datetime
@@ -24,13 +24,21 @@ STOCKS = {
     "SUNPHARMA": "NSE_EQ|INE044A01036", "MARUTI": "NSE_EQ|INE585B01010", "BAJFINANCE": "NSE_EQ|INE296A01024",
 }
 
+@st.cache_resource
+def get_bg_state():
+    return {
+        "running": False, "auto_sq_done": False, "exec_syms": [],
+        "logs": [], "last_scan": None, "params": {}, "tg_offset": 0, "thread_started": False
+    }
+
 def load_state():
-    default = {"date": TODAY, "token": "", "api_key": "", "api_secret": "", "tg_token": "", "tg_chat": ""}
+    today_str = datetime.now(IST).strftime("%Y-%m-%d")
+    default = {"date": today_str, "token": "", "api_key": "", "api_secret": "", "tg_token": "", "tg_chat": ""}
     if os.path.exists(TOKEN_FILE):
         try:
             with open(TOKEN_FILE, "r") as f:
                 data = json.load(f)
-            if data.get("date") != TODAY:
+            if data.get("date") != today_str:
                 data["token"] = ""
             default.update(data)
         except Exception:
@@ -39,31 +47,41 @@ def load_state():
 
 def save_state(**kwargs):
     data = load_state()
-    data["date"] = TODAY
+    data["date"] = datetime.now(IST).strftime("%Y-%m-%d")
     for k, v in kwargs.items():
         if v is not None:
             data[k] = v
     with open(TOKEN_FILE, "w") as f:
         json.dump(data, f, indent=2)
 
+def _active_token(access_token: str = None):
+    if access_token:
+        return access_token.strip()
+    try:
+        if st.session_state.get("tok"):
+            return st.session_state.get("tok").strip()
+    except Exception:
+        pass
+    return load_state().get("token", "").strip()
+
 def send_telegram(msg: str):
     st_data = load_state()
-    bot_tok = st.session_state.get("tg_token") or st_data.get("tg_token")
-    chat_id = st.session_state.get("tg_chat") or st_data.get("tg_chat")
+    bot_tok = st_data.get("tg_token", "").strip()
+    chat_id = str(st_data.get("tg_chat", "")).strip()
     if bot_tok and chat_id:
         try:
             tg_domain = "api" + ".telegram.org"
-            requests.post(f"https://{tg_domain}/bot{bot_tok.strip()}/sendMessage", json={"chat_id": str(chat_id).strip(), "text": f"🤖 QuantX Pro:\n{msg}"}, timeout=5)
+            requests.post(f"https://{tg_domain}/bot{bot_tok}/sendMessage", json={"chat_id": chat_id, "text": f"🤖 QuantX Pro:\n{msg}"}, timeout=5)
         except Exception:
             pass
 
 def get_api_client(access_token: str = None):
     cfg = upstox_client.Configuration()
-    cfg.access_token = (access_token or st.session_state.get("tok", "")).strip()
+    cfg.access_token = _active_token(access_token)
     return upstox_client.ApiClient(cfg)
 
-def _upstox_headers():
-    return {"accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {st.session_state.get('tok', '').strip()}"}
+def _upstox_headers(access_token: str = None):
+    return {"accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {_active_token(access_token)}"}
 
 def _send_proxy_order(payload: dict):
     api_host = "api" + ".upstox.com"
@@ -113,6 +131,7 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
     return log
 
 def emergency_exit_all():
+    bg = get_bg_state()
     api_host = "api" + ".upstox.com"
     hdrs = _upstox_headers()
     actions = []
@@ -136,37 +155,39 @@ def emergency_exit_all():
                 actions.append(f"Squared Off {p.get('trading_symbol')} ({side} {abs(net_qty)}) -> ID:{oid}")
     except Exception as e:
         actions.append(f"Square-Off Error: {e}")
-    st.session_state.bot_running = False
+    bg["running"] = False
     send_telegram("🚨 KILL-SWITCH TRIGGERED:\n" + ("\n".join(actions) if actions else "No active orders/positions found."))
     return actions
 
 def check_auto_squareoff():
+    bg = get_bg_state()
     now_ist = datetime.now(IST)
-    if now_ist >= now_ist.replace(hour=15, minute=15, second=0, microsecond=0) and not st.session_state.get("auto_sq_done", False):
-        st.session_state.auto_sq_done = True
+    if now_ist >= now_ist.replace(hour=15, minute=15, second=0, microsecond=0) and not bg.get("auto_sq_done", False):
+        bg["auto_sq_done"] = True
         actions = emergency_exit_all()
-        st.session_state.logs.insert(0, f"[{now_ist.strftime('%H:%M:%S')}] ⏰ AUTO 3:15 PM SQUARE-OFF EXECUTED")
+        bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] ⏰ AUTO 3:15 PM SQUARE-OFF EXECUTED")
         return actions
     return None
 
 def process_telegram_commands():
+    bg = get_bg_state()
     st_data = load_state()
-    bot_tok = (st.session_state.get("tg_token") or st_data.get("tg_token") or "").strip()
-    auth_chat = str(st.session_state.get("tg_chat") or st_data.get("tg_chat") or "").strip()
+    bot_tok = st_data.get("tg_token", "").strip()
+    auth_chat = str(st_data.get("tg_chat", "")).strip()
     if not bot_tok or not auth_chat:
         return
     tg_host = "api" + ".telegram.org"
-    offset = st.session_state.get("tg_offset", 0)
+    offset = bg.get("tg_offset", 0)
     try:
         res = requests.get(f"https://{tg_host}/bot{bot_tok}/getUpdates?offset={offset}&timeout=2", timeout=5).json()
         for upd in res.get("result", []):
-            st.session_state.tg_offset = upd["update_id"] + 1
+            bg["tg_offset"] = upd["update_id"] + 1
             msg = upd.get("message", {})
             if str(msg.get("chat", {}).get("id", "")) != auth_chat:
                 continue
             cmd = (msg.get("text") or "").strip().lower()
             if cmd == "/status":
-                send_telegram(f"Status: {'RUNNING 🟢' if st.session_state.get('bot_running') else 'STOPPED 🔴'}\nTrades: {len(st.session_state.get('exec_syms', []))}")
+                send_telegram(f"Status: {'RUNNING 🟢 (24/7 BG)' if bg.get('running') else 'STOPPED 🔴'}\nTrades Today: {len(bg.get('exec_syms', []))}")
             elif cmd == "/balance":
                 api_host = "api" + ".upstox.com"
                 eq = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=_upstox_headers(), timeout=8).json().get("data", {}).get("equity", {})
@@ -176,12 +197,4 @@ def process_telegram_commands():
                 active = [f"{p.trading_symbol}: {p.quantity} | ₹{float(p.pnl or 0):,.2f}" for p in pos if int(p.quantity) != 0]
                 send_telegram("📈 Positions:\n" + ("\n".join(active) if active else "None"))
             elif cmd == "/start_bot":
-                st.session_state.bot_running = True
-                send_telegram("▶️ QuantX Pro STARTED!")
-            elif cmd == "/stop_bot":
-                st.session_state.bot_running = False
-                send_telegram("⏹️ QuantX Pro STOPPED!")
-            elif cmd == "/kill":
-                emergency_exit_all()
-    except Exception: pass
-# EOF
+                bg["running"] = True
