@@ -76,19 +76,19 @@ def show_oc_tab():
         st.error(f"Option Chain Error: {e}")
 
 def show_port_tab():
-    st.subheader("💼 Live Capital, Portfolio, MTM & Kill-Switch")
+    st.subheader("💼 Live Capital, Holdings, Positions & Kill-Switch")
     if not st.session_state.get("tok"):
         st.warning("Please configure your Upstox Access Token first.")
         return
 
     try:
-        # Live Capital & Margin Balance via Direct REST API
-        f_domain = "api" + ".upstox.com"
-        f_url = f"https://{f_domain}/v2/user/get-funds-and-margin"
-        f_hdr = {"accept": "application/json", "Authorization": f"Bearer {st.session_state.tok.strip()}"}
-        f_res = requests.get(f_url, headers=f_hdr, timeout=10).json()
-        eq_funds = f_res.get("data", {}).get("equity", {})
+        tok = st.session_state.tok.strip()
+        api_host = "api" + ".upstox.com"
+        hdrs = {"accept": "application/json", "Authorization": f"Bearer {tok}"}
 
+        # 1. Live Capital & Margin Balance
+        f_res = requests.get(f"https://{api_host}/v2/user/get-funds-and-margin", headers=hdrs, timeout=10).json()
+        eq_funds = f_res.get("data", {}).get("equity", {})
         avail_margin = float(eq_funds.get("available_margin", 0.0) or 0.0)
         used_margin = float(eq_funds.get("used_margin", 0.0) or 0.0)
         payin = float(eq_funds.get("payin_amount", 0.0) or 0.0)
@@ -107,6 +107,45 @@ def show_port_tab():
                     st.warning(line)
 
         st.divider()
+
+        # 2. Demat Long-Term Holdings
+        st.subheader("🏦 Demat Holdings (Delivery Portfolio)")
+        h_res = requests.get(f"https://{api_host}/v2/portfolio/long-term-holdings", headers=hdrs, timeout=10).json()
+        holdings = h_res.get("data") or []
+        if holdings:
+            hold_rows = []
+            tot_inv = 0.0
+            tot_val = 0.0
+            for h in holdings:
+                qty = int(h.get("quantity", 0) or 0)
+                avg_p = float(h.get("average_price", 0.0) or 0.0)
+                ltp = float(h.get("last_price", 0.0) or 0.0)
+                pnl = float(h.get("pnl", 0.0) or 0.0)
+                inv_v = qty * avg_p
+                cur_v = qty * ltp
+                tot_inv += inv_v
+                tot_val += cur_v
+                hold_rows.append({
+                    "Symbol": h.get("tradingsymbol") or h.get("trading_symbol", ""),
+                    "Qty": qty,
+                    "Avg Price (₹)": round(avg_p, 2),
+                    "LTP (₹)": round(ltp, 2),
+                    "Invested (₹)": round(inv_v, 2),
+                    "Current Val (₹)": round(cur_v, 2),
+                    "P&L (₹)": round(pnl, 2),
+                })
+            hm1, hm2, hm3 = st.columns(3)
+            hm1.metric("Total Invested", f"₹{tot_inv:,.2f}")
+            hm2.metric("Current Value", f"₹{tot_val:,.2f}")
+            hm3.metric("Holdings P&L", f"₹{(tot_val - tot_inv):,.2f}")
+            st.dataframe(pd.DataFrame(hold_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("No Demat holdings found in your Upstox account.")
+
+        st.divider()
+
+        # 3. Today's Intraday / F&O Positions
+        st.subheader("📈 Today's Open Positions")
         client = get_api_client()
         port_api = upstox_client.PortfolioApi(client)
         order_api = upstox_client.OrderApi(client)
@@ -131,6 +170,7 @@ def show_port_tab():
         else:
             st.info("No open positions found today.")
 
+        # 4. Today's Order Book
         st.subheader("📋 Today's Order Book")
         orders = order_api.get_order_book(api_version="2.0").data or []
         if orders:
@@ -184,13 +224,3 @@ def show_bt_tab():
                     m4.metric("Max Drawdown", f"{min(0.0, max_dd):.2f}%")
                     st.dataframe(bt_df, use_container_width=True, hide_index=True)
             except Exception as e:
-                st.error(f"Backtest Error: {e}")
-
-def show_logs_tab():
-    st.subheader("📜 QuantX Pro Audit & Execution Logs")
-    logs = st.session_state.get("logs", [])
-    if logs:
-        for entry in logs:
-            st.code(entry, language="text")
-    else:
-        st.caption("No execution logs recorded in this session yet.")
