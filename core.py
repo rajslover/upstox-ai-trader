@@ -133,7 +133,7 @@ def send_telegram(msg: str):
             tg_domain = "api" + ".telegram.org"
             requests.post(
                 f"https://{tg_domain}/bot{bot_tok}/sendMessage",
-                json={"chat_id": chat_id, "text": f"🤖 QuantX Pro:\n{msg}"},
+                json={"chat_id": chat_id, "text": f"QuantX Pro:\n{msg}"},
                 timeout=5,
             )
         except Exception:
@@ -261,7 +261,7 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
     ts = datetime.now(IST).strftime("%H:%M:%S")
     sl_trigger, sl_limit = round(sl_price, 1), round(sl_price * 0.995, 1)
     if mode == "Paper Trading (Safe)":
-        log = f"[{ts}] [PAPER] BUY {symbol} ({qty} Qty) @ ₹{ltp} | SL: ₹{sl_trigger} | Tgt: ₹{round(tgt_price, 1)}"
+        log = f"[{ts}] [PAPER] BUY {symbol} ({qty} Qty) @ Rs.{ltp} | SL: Rs.{sl_trigger} | Tgt: Rs.{round(tgt_price, 1)}"
         send_telegram(log)
         return log
     base = {
@@ -293,7 +293,7 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
             "trigger_price": sl_trigger,
         }
     )
-    log = f"[{ts}] [LIVE] BUY {symbol} ({qty} Qty) @ MKT | IDs -> Ent:{id_ent} | SL:{id_sl} | Tgt:₹{round(tgt_price, 1)}"
+    log = f"[{ts}] [LIVE] BUY {symbol} ({qty} Qty) @ MKT | IDs -> Ent:{id_ent} | SL:{id_sl} | Tgt:Rs.{round(tgt_price, 1)}"
     send_telegram(log)
     return log
 
