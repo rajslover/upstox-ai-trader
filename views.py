@@ -1,108 +1,215 @@
 import streamlit as st
 import upstox_client
-from streamlit_autorefresh import st_autorefresh
-from datetime import datetime
 from urllib.parse import urlencode
-import core, scanner, tabs_extra
+from streamlit_autorefresh import st_autorefresh
+from core import (
+    TODAY, load_state, save_state, get_api_client,
+    place_bracket_order, send_telegram, check_auto_squareoff
+)
+from scanner import run_live_scanner
+from tabs_extra import (
+    show_oc_tab, show_port_tab, show_bt_tab,
+    show_logs_tab, show_research_tab
+)
 
 def render():
-    today = core.today_str()
-    sv = core.get_saved()
-    for k, v in [("bot_running", False), ("exec_syms", []), ("logs", []), ("tok", sv["token"]), ("kill_triggered", False)]:
+    st.set_page_config(page_title="QuantX Pro | Upstox AI Algo", page_icon="⚡", layout="wide")
+
+    saved = load_state()
+    defaults = {
+        "bot_running": False,
+        "auto_sq_done": False,
+        "exec_syms": [],
+        "logs": [],
+        "tok": saved.get("token", ""),
+        "tg_token": saved.get("tg_token", ""),
+        "tg_chat": saved.get("tg_chat", ""),
+    }
+    for k, v in defaults.items():
         if k not in st.session_state:
             st.session_state[k] = v
+
     if st.session_state.bot_running:
-        st_autorefresh(interval=45000, key="ref")
-    st.title("⚡ QuantX Pro — Institutional AI Algo Suite")
-    t1, t_oc, t2, t3, t4, t5 = st.tabs(["🤖 Algo Engine", "⛓️ Option Chain", "📊 Portfolio & Risk", "📈 Backtester", "🔑 Token & Telegram", "📜 Audit Logs"])
+        st_autorefresh(interval=60 * 1000, key="qx_autorefresh")
 
-    with t4:
-        st.subheader("1. Daily Upstox Token Setup")
-        akey = st.text_input("Upstox API Key", value=sv.get("key", ""), type="password")
-        asec = st.text_input("Upstox API Secret", value=sv.get("sec", ""), type="password")
-        if akey:
-            d = "".join(["ht", "tps://", "api.", "upstox", ".com"])
-            q = urlencode({"response_type": "code", "client_id": akey.strip(), "redirect_uri": "https://127.0.0.1"})
-            st.markdown(f"1. [Yahan Click Karke Upstox Login Karein]({d}/v2/login/authorization/dialog?{q})")
-        acode = st.text_input("Auth Code paste karein")
-        if st.button("Generate & Save Daily Token") and akey and asec and acode:
-            try:
-                res = upstox_client.LoginApi().token(api_version="2.0", code=acode.strip(), client_id=akey.strip(), client_secret=asec.strip(), redirect_uri="https://127.0.0.1", grant_type="authorization_code")
-                st.session_state.tok = res.access_token
-                core.save_day(res.access_token, akey.strip(), asec.strip())
-                st.success("Token Aaj Ke Liye Save Ho Gaya!")
-            except Exception as e:
-                st.error(f"Error: {e}")
+    st.title("⚡ QuantX Pro — Upstox AI Algo Suite")
+    st.caption(f"Session Date: **{TODAY}** | Institutional 3-Leg Bracket, AI Research & Auto-Risk Engine")
+
+    t_bot, t_res, t_oc, t_port, t_bt, t_setup, t_logs = st.tabs([
+        "🤖 Algo Engine", "🧠 AI Research", "📊 Option Chain",
+        "💼 Portfolio & Kill-Switch", "⏪ Backtester",
+        "🔑 Token & Alerts", "📜 Audit Logs"
+    ])
+
+    # ==========================================
+    # TAB 6: TOKEN & TELEGRAM SETUP
+    # ==========================================
+    with t_setup:
+        st.subheader("1. Daily Upstox API v2 Authentication")
+        c1, c2 = st.columns(2)
+        api_key = c1.text_input("Upstox API Key", value=saved.get("api_key", ""), type="password")
+        api_secret = c2.text_input("Upstox API Secret", value=saved.get("api_secret", ""), type="password")
+
+        if api_key:
+            q = urlencode({
+                "response_type": "code",
+                "client_id": api_key.strip(),
+                "redirect_uri": "https://127.0.0.1"
+            })
+            login_url = f"https://upstox.com?{q}"
+            st.markdown(f"👉 **[Step 1: Click Here to Login to Upstox]({login_url})**")
+            st.caption("Copy the `code=...` parameter from the redirected localhost URL bar and paste it below.")
+
+        auth_code = st.text_input("Authorization Code")
+        if st.button("Generate & Save Daily Access Token", type="primary"):
+            if api_key and api_secret and auth_code:
+                try:
+                    res = upstox_client.LoginApi().token(
+                        api_version="2.0", code=auth_code.strip(),
+                        client_id=api_key.strip(), client_secret=api_secret.strip(),
+                        redirect_uri="https://127.0.0.1", grant_type="authorization_code"
+                    )
+                    st.session_state.tok = res.access_token
+                    save_state(token=res.access_token, api_key=api_key.strip(), api_secret=api_secret.strip())
+                    st.success("✅ Access Token generated and saved for today!")
+                except Exception as e:
+                    st.error(f"Token Generation Failed: {e}")
+            else:
+                st.warning("Please enter API Key, API Secret, and Auth Code.")
+
         st.divider()
-        st.subheader("2. Telegram Alerts (Optional)")
-        tg_t = st.text_input("Telegram Bot Token", value=sv.get("tg_tok", ""), type="password")
-        tg_i = st.text_input("Telegram Chat ID", value=sv.get("tg_id", ""))
-        if st.button("Save Telegram"):
-            core.save_day(st.session_state.tok, tg_t=tg_t.strip(), tg_i=tg_i.strip())
-            core.send_tg("Telegram Connected!")
-            st.success("Telegram Saved!")
+        st.subheader("2. Telegram Live Trade Alerts (Optional)")
+        tc1, tc2 = st.columns(2)
+        tg_tok = tc1.text_input("Telegram Bot Token", value=st.session_state.tg_token, type="password")
+        tg_cid = tc2.text_input("Telegram Chat ID", value=st.session_state.tg_chat)
+        if st.button("Save & Test Telegram"):
+            st.session_state.tg_token = tg_tok
+            st.session_state.tg_chat = tg_cid
+            save_state(tg_token=tg_tok, tg_chat=tg_cid)
+            send_telegram("✅ QuantX Pro Telegram Alerts Connected!")
+            st.success("Telegram settings saved & test message dispatched.")
 
-    with t1:
-        if st.session_state.tok:
-            st.caption(f"Token Active ({today}) | IST: {datetime.now(core.IST).strftime('%H:%M:%S')}")
-        tok_in = st.text_input("Upstox Access Token", value=st.session_state.tok, type="password")
-        if tok_in and tok_in != st.session_state.tok:
-            st.session_state.tok = tok_in
-            core.save_day(tok_in.strip())
-        c1, c2, c3 = st.columns(3)
-        mode = c1.selectbox("Trading Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
-        strat = c1.selectbox("AI Strategy", ["Hybrid AI (Best)", "Mean Reversion (25-MA + RSI)", "Momentum Breakout (EMA + BB)"])
-        cap = c1.number_input("Stock Capital (Rs)", min_value=5000, value=100000, step=5000)
-        rsk = c1.number_input("Risk/Trade (%)", min_value=0.5, max_value=5.0, value=1.0, step=0.5)
-        ptype = c2.selectbox("Stock Product", ["Delivery (Swing - D)", "Intraday (MIS - I)"])
-        lots = c2.number_input("Option Lots", min_value=1, max_value=20, value=1)
-        s_off = c2.selectbox("Option Strike", [0, -1, 1], format_func=lambda x: "ATM (0)" if x == 0 else ("ITM (-1)" if x == -1 else "OTM (+1)"))
-        min_sc = c2.slider("Min AI Score", 50, 95, 65)
-        s_dev = c3.number_input("Stock 25-MA Trigger (%)", value=-6.0, step=0.5)
-        i_dev = c3.number_input("Index 25-MA Trigger (±%)", value=2.5, step=0.5)
-        r_low = c3.number_input("Oversold RSI", value=32.0, step=1.0)
-        r_high = c3.number_input("Overbought RSI", value=68.0, step=1.0)
-        r1, r2, r3, r4, r5, r6 = st.columns(6)
-        sl_pct = r1.number_input("Base SL (%)", min_value=1.0, max_value=30.0, value=5.0, step=0.5)
-        tgt_pct = r2.number_input("Target (%)", min_value=2.0, max_value=60.0, value=10.0, step=1.0)
-        use_atr = r3.checkbox("Dynamic ATR SL", value=True)
-        use_pcr = r4.checkbox("OI/PCR Filter", value=True)
-        max_tr = r5.number_input("Max Orders", min_value=1, max_value=10, value=2)
-        guard = r6.checkbox("Market Guard", value=True)
+    # ==========================================
+    # TAB 1: MAIN ALGO ENGINE
+    # ==========================================
+    with t_bot:
+        tok_input = st.text_input("Active Upstox Access Token", value=st.session_state.tok, type="password")
+        if tok_input and tok_input != st.session_state.tok:
+            st.session_state.tok = tok_input
+            save_state(token=tok_input.strip())
+
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            mode = st.selectbox("Execution Mode", ["Paper Trading (Safe)", "Live Trading (Real Money)"])
+            strategy = st.selectbox("Algo Strategy", [
+                "Hybrid Dual-Engine",
+                "Mean Reversion (25-MA + RSI)",
+                "Momentum Breakout (EMA + BB)"
+            ])
+            prod_type = st.selectbox("Equity Product", ["Intraday (MIS - I)", "Delivery (CNC - D)"])
+
+        with col2:
+            capital = st.number_input("Equity Capital (₹)", min_value=5000, value=100000, step=5000)
+            risk_pct = st.number_input("Risk Per Trade (%)", min_value=0.5, max_value=5.0, value=1.0, step=0.5)
+            lots = st.number_input("Index Option Lots", min_value=1, max_value=20, value=1)
+
+        with col3:
+            stk_dev = st.number_input("Stock 25-MA Trigger (%)", value=-6.0, step=0.5)
+            idx_dev = st.number_input("Index 25-MA Trigger (±%)", value=2.5, step=0.5)
+            max_trades = st.number_input("Max Trades / Session", min_value=1, max_value=10, value=2)
+
+        with st.expander("⚙️ Advanced Risk, ATR, PCR & Auto-Exit Filters"):
+            ac1, ac2, ac3, ac4 = st.columns(4)
+            rsi_low = ac1.number_input("Oversold RSI", value=32.0, step=1.0)
+            rsi_high = ac2.number_input("Overbought RSI", value=68.0, step=1.0)
+            sl_pct = ac3.number_input("Fixed / Option SL (%)", value=5.0, step=0.5)
+            rr_ratio = ac4.number_input("Target Risk:Reward", value=2.0, step=0.5)
+
+            fc1, fc2, fc3, fc4 = st.columns(4)
+            use_atr = fc1.checkbox("Use ATR Dynamic SL", value=True)
+            atr_mult = fc2.number_input("ATR Multiplier", value=1.5, step=0.25)
+            use_pcr = fc3.checkbox("Institutional PCR Filter", value=True)
+            auto_sq = fc4.checkbox("Auto Square-Off (3:15 PM)", value=True)
+
         st.divider()
         b1, b2, b3, b4 = st.columns(4)
-        if b1.button("START ALGO", use_container_width=True, type="primary"):
+        if b1.button("▶️ START ENGINE", type="primary", use_container_width=True):
             if not st.session_state.tok:
-                st.error("Pehle Token daalein!")
+                st.error("Missing Access Token! Go to 'Token & Alerts' tab.")
             else:
                 st.session_state.bot_running = True
-                st.session_state.kill_triggered = False
+                st.session_state.auto_sq_done = False
                 st.rerun()
-        if b2.button("STOP", use_container_width=True):
+
+        if b2.button("⏹️ STOP ENGINE", use_container_width=True):
             st.session_state.bot_running = False
             st.rerun()
-        if b3.button("RESET", use_container_width=True):
+
+        if b3.button("🔄 RESET SESSION", use_container_width=True):
             st.session_state.exec_syms = []
             st.session_state.logs = []
+            st.session_state.auto_sq_done = False
             st.rerun()
-        if b4.button("TEST 1 QTY LIVE", use_container_width=True):
+
+        if b4.button("🧪 1-CLICK LIVE TEST (1 Qty ITC)", use_container_width=True):
             if not st.session_state.tok:
-                st.error("Token missing!")
+                st.error("Enter Access Token first!")
             else:
                 try:
-                    _, q_api, o_api, _, _ = core.get_clients(st.session_state.tok)
-                    ltp_itc = float(list(q_api.ltp(symbol="NSE_EQ|INE154A01025", api_version="2.0").data.values())[0].last_price)
-                    st.success(core.place_bracket("Live Trading (Real Money)", o_api, 1, "I", "NSE_EQ|INE154A01025", "ITC", ltp_itc, 2.0, 4.0, "Test"))
-                except Exception as te:
-                    st.error(f"Live API Error: {te}")
-        if st.session_state.bot_running and not st.session_state.kill_triggered:
-            st.success("QuantX Engine Active: Scanner + OI/PCR Filter + Bracket Orders Running")
-            cfg = {"mode": mode, "strat": strat, "cap": cap, "rsk": rsk, "lots": lots, "ptype": ptype, "s_dev": s_dev, "i_dev": i_dev, "r_low": r_low, "r_high": r_high, "sl_pct": sl_pct, "tgt_pct": tgt_pct, "use_atr": use_atr, "use_pcr": use_pcr, "max_tr": max_tr, "min_sc": min_sc, "s_off": s_off, "guard": guard}
-            try:
-                scanner.run_scan(cfg)
-            except Exception as e:
-                st.error(f"Error: {e}")
-        else:
-            st.info("Engine standby par hai. START ALGO dabayein.")
+                    cl = get_api_client()
+                    q_api = upstox_client.MarketQuoteApi(cl)
+                    o_api = upstox_client.OrderApi(cl)
+                    itc_key = "NSE_EQ|INE154A01025"
+                    ltp_res = q_api.ltp(symbol=itc_key, api_version="2.0").data
+                    itc_ltp = float(list(ltp_res.values())[0].last_price)
+                    test_msg = place_bracket_order(
+                        mode, o_api, 1, "I", itc_key, "ITC-TEST",
+                        itc_ltp, itc_ltp * 0.99, itc_ltp * 1.02, tag="QX_TEST"
+                    )
+                    st.session_state.logs.insert(0, test_msg)
+                    st.success(f"Test Executed: {test_msg}")
+                except Exception as e:
+                    st.error(f"Test Order Failed: {e}")
 
-    tabs_extra.render_extra_tabs(t_oc, t2, t3, t5, mode, s_dev, r_low, sl_pct, tgt_pct)
+        if st.session_state.bot_running:
+            if auto_sq and mode == "Live Trading (Real Money)":
+                sq_res = check_auto_squareoff()
+                if sq_res is not None:
+                    st.warning("⏰ 3:15 PM IST Reached — All intraday orders cancelled and positions squared off!")
+                    st.rerun()
+
+            st.success("🟢 QuantX Pro Engine Running — Scanning NIFTY, BANKNIFTY & Liquid Stocks every 60s...")
+            params = {
+                "mode": mode, "strategy": strategy, "prod_type": prod_type,
+                "capital": capital, "risk_pct": risk_pct, "lots": lots,
+                "stk_dev": stk_dev, "idx_dev": idx_dev, "max_trades": max_trades,
+                "rsi_low": rsi_low, "rsi_high": rsi_high, "sl_pct": sl_pct,
+                "rr_ratio": rr_ratio, "use_atr": use_atr, "atr_mult": atr_mult,
+                "use_pcr": use_pcr
+            }
+            try:
+                scan_df = run_live_scanner(params)
+                if st.session_state.logs:
+                    st.subheader("⚡ Recent Executions")
+                    for lg in st.session_state.logs[:5]:
+                        st.info(lg)
+                if not scan_df.empty:
+                    st.dataframe(scan_df.drop(columns=["Token"]), use_container_width=True, hide_index=True)
+            except Exception as e:
+                st.error(f"Scanner Cycle Error: {e}")
+        else:
+            st.info("Engine is currently idle. Configure parameters above and click **START ENGINE**.")
+
+    # ==========================================
+    # EXTRA TABS
+    # ==========================================
+    with t_res:
+        show_research_tab()
+    with t_oc:
+        show_oc_tab()
+    with t_port:
+        show_port_tab()
+    with t_bt:
+        show_bt_tab()
+    with t_logs:
+        show_logs_tab()
