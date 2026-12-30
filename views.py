@@ -114,6 +114,20 @@ def _render_algo_engine_tab():
         st.dataframe(bg["last_scan"], use_container_width=True, hide_index=True)
 
 
+def _exchange_auth_code(api_key: str, api_secret: str, auth_code: str, redirect_uri: str):
+    host = "api" + ".upstox.com"
+    url = f"https://{host}/v2/login/authorization/token"
+    hdrs = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
+    form = {
+        "code": auth_code.strip(),
+        "client_id": api_key.strip(),
+        "client_secret": api_secret.strip(),
+        "redirect_uri": redirect_uri.strip(),
+        "grant_" + "type": "authorization_code",
+    }
+    return requests.post(url, headers=hdrs, data=form, timeout=10).json()
+
+
 def _render_token_and_alerts_tab(funds: dict):
     st.markdown('<div class="upx-section-title">🔑 Token & Alerts (Upstox OAuth + Telegram)</div>', unsafe_allow_html=True)
     saved = load_state()
@@ -131,10 +145,3 @@ def _render_token_and_alerts_tab(funds: dict):
 
     with c2:
         auth_code = st.text_input("Paste code=... from Redirect URL", key="upx_auth_code")
-        if st.button("⚡ Generate & Save Daily Access Token", use_container_width=True):
-            if api_key and api_secret and auth_code:
-                try:
-                    host = "api" + ".upstox.com"
-                    resp = requests.post(
-                        f"https://{host}/v2/login/authorization/token",
-                        headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
