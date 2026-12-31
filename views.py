@@ -75,7 +75,6 @@ THEME_CONFIGS = {
         "shadow": "0 0 14px rgba(0, 230, 138, 0.14)",
     },
 }
-
 def _build_theme_css(theme_name: str) -> str:
     t = THEME_CONFIGS.get(theme_name, THEME_CONFIGS["☀️ Zerodha Kite Pro"])
     is_light = "Kite" in theme_name or "Light" in theme_name
@@ -135,39 +134,24 @@ def _sync_bg_credentials(token: str = "", tg_token: str = "", tg_chat: str = "")
 
 def _render_terminal_header(funds: dict, theme_name: str, engine_running: bool):
     t = THEME_CONFIGS.get(theme_name, THEME_CONFIGS["☀️ Zerodha Kite Pro"])
-    tickers = fetch_heatmap_snapshot(
-        [
-            ("SENSEX", "^BSESN"),
-            ("NIFTY 50", "^NSEI"),
-            ("BANKNIFTY", "^NSEBANK"),
-            ("GOLD MCX", "GC=F"),
-            ("SILVER MCX", "SI=F"),
-            ("CRUDE OIL", "CL=F"),
-            ("USD/INR", "INR=X"),
-        ]
-    )
-    run_html = "".join(
-        f'<span><span style="color:{t["muted"]};">{item["name"]}</span> '
-        f'<b style="color:{t["text"]};">{item["ltp"]:,.2f}</b> '
-        f'<span style="color:{"#10B981" if item["pct"] >= 0 else "#EF4444"};font-weight:700;">({item["pct"]:+.2f}%)</span></span>'
-        for item in tickers
-    )
+    tickers = fetch_heatmap_snapshot([("SENSEX", "^BSESN"), ("NIFTY 50", "^NSEI"), ("BANKNIFTY", "^NSEBANK"), ("GOLD MCX", "GC=F"), ("SILVER MCX", "SI=F"), ("CRUDE OIL", "CL=F"), ("USD/INR", "INR=X")])
+    run_html = "".join(f'<span><span style="color:{t["muted"]};">{item["name"]}</span> <b style="color:{t["text"]};">{item["ltp"]:,.2f}</b> <span style="color:{"#10B981" if item["pct"] >= 0 else "#EF4444"};font-weight:700;">({item["pct"]:+.2f}%)</span></span>' for item in tickers)
     conn_txt = "● API LIVE" if funds.get("connected") else "● STANDBY"
     eng_txt = "⚡ ALGO ON" if engine_running else "⏸ ALGO OFF"
     html = (
-        f'<div class="qx-shell">'
-        f'<div class="qx-top-row">'
+        f'<div class="qx-shell"><div class="qx-top-row">'
         f'<div class="qx-brand">QUANTX PRO <span class="qx-badge">{conn_txt}</span> <span class="qx-badge">{eng_txt}</span></div>'
         f'<div style="display:flex;gap:8px;align-items:center;font-family:{t["mono"]};font-size:12px;">'
+        f'<span style="color:{t["muted"]};">Margin:</span><b style="color:{t["text"]};">₹{funds.get("available_margin", 0.0):,.0f}</b>'
+        f'<span class="qx-badge">IP: 2.57.20.2</span></div></div>'
+        f'<div class="qx-marquee-wrap"><div class="qx-marquee-track">{run_html + run_html}</div></div></div>'
+    )
+    st.markdown(html, unsafe_allow_html=True)
 def _render_algo_tab():
     st.markdown('<div class="qx-sec-hdr">🤖 24/7 Autonomous Multi-Segment Algo Engine</div>', unsafe_allow_html=True)
     if hasattr(core, "start_background_daemon"):
         core.start_background_daemon()
-    bg = (
-        core.get_bg_state()
-        if hasattr(core, "get_bg_state")
-        else {"running": False, "exec_syms": [], "logs": [], "params": {}}
-    )
+    bg = core.get_bg_state() if hasattr(core, "get_bg_state") else {"running": False, "exec_syms": [], "logs": [], "params": {}}
     cur_p = bg.get("params", {})
 
     c1, c2, c3, c4 = st.columns(4)
@@ -190,20 +174,10 @@ def _render_algo_tab():
     col_a, col_b = st.columns(2)
     with col_a:
         strategy = st.selectbox("Strategy", strategies, index=strat_idx, key="algo_strategy")
-        segments_enabled = st.multiselect(
-            "Active Segments",
-            ["NSE/BSE Equity", "Index Options (CE/PE)", "Futures (F&O)", "MCX Commodities", "CDS Forex"],
-            default=cur_p.get("segments", ["NSE/BSE Equity", "Index Options (CE/PE)"]),
-            key="algo_segments",
-        )
+        segments_enabled = st.multiselect("Active Segments", ["NSE/BSE Equity", "Index Options (CE/PE)", "Futures (F&O)", "MCX Commodities", "CDS Forex"], default=cur_p.get("segments", ["NSE/BSE Equity", "Index Options (CE/PE)"]), key="algo_segments")
         prod_options = ["Intraday (MIS)", "Delivery (CNC)"]
         saved_prod = cur_p.get("prod_type", prod_options[0])
-        prod_type = st.selectbox(
-            "Product Type",
-            prod_options,
-            index=prod_options.index(saved_prod) if saved_prod in prod_options else 0,
-            key="algo_prod_type",
-        )
+        prod_type = st.selectbox("Product Type", prod_options, index=prod_options.index(saved_prod) if saved_prod in prod_options else 0, key="algo_prod_type")
     with col_b:
         capital = st.number_input("Equity Capital (₹)", min_value=1000, value=int(cur_p.get("capital", 12000)), step=1000, key="algo_cap")
         r_col1, r_col2 = st.columns(2)
@@ -220,26 +194,7 @@ def _render_algo_tab():
         rr_ratio = rk2.number_input("Reward:Risk Ratio", min_value=1.0, max_value=10.0, value=float(cur_p.get("rr_ratio", 2.0)), step=0.5, key="algo_rr")
         risk_pct = rk3.number_input("Risk per Trade (%)", min_value=0.2, max_value=10.0, value=float(cur_p.get("risk_pct", 1.5)), step=0.25, key="algo_risk_pct")
 
-    bg["params"] = {
-        "strategy": strategy,
-        "capital": capital,
-        "max_trades": max_trades,
-        "mode": "Live Trading (Real Money)" if live_toggle else "Paper Trading (Safe)",
-        "auto_sq": auto_sq,
-        "segments": segments_enabled,
-        "prod_type": prod_type,
-        "sl_pct": sl_pct,
-        "rr_ratio": rr_ratio,
-        "risk_pct": risk_pct,
-        "lots": lots,
-        "use_atr": True,
-        "atr_mult": 1.5,
-        "use_pcr": False,
-        "idx_dev": 0.8,
-        "stk_dev": -1.5,
-        "rsi_low": 32.0,
-        "rsi_high": 68.0,
-    }
+    bg["params"] = {"strategy": strategy, "capital": capital, "max_trades": max_trades, "mode": "Live Trading (Real Money)" if live_toggle else "Paper Trading (Safe)", "auto_sq": auto_sq, "segments": segments_enabled, "prod_type": prod_type, "sl_pct": sl_pct, "rr_ratio": rr_ratio, "risk_pct": risk_pct, "lots": lots, "use_atr": True, "atr_mult": 1.5, "use_pcr": False, "idx_dev": 0.8, "stk_dev": -1.5, "rsi_low": 32.0, "rsi_high": 68.0}
 
     b1, b2, b3 = st.columns(3)
     if b1.button("▶️ START 24/7 ENGINE", use_container_width=True, type="primary"):
@@ -265,28 +220,13 @@ def _render_token_tab(funds: dict):
     if api_key:
         enc = urllib.parse.quote(redirect_uri.strip(), safe="")
         host = "api" + ".upstox.com"
-        st.link_button(
-            "🔗 Step 1 Login to Upstox",
-            f"https://{host}/v2/login/authorization/dialog?response_type=code&client_id={api_key.strip()}&redirect_uri={enc}",
-            use_container_width=True,
-        )
+        st.link_button("🔗 Step 1 Login to Upstox", f"https://{host}/v2/login/authorization/dialog?response_type=code&client_id={api_key.strip()}&redirect_uri={enc}", use_container_width=True)
 
     auth_code = st.text_input("Paste code=... from Redirect URL", key="upx_auth_code")
     if st.button("⚡ Generate & Save Daily Access Token", use_container_width=True) and api_key and api_secret and auth_code:
         host = "api" + ".upstox.com"
-        form = {
-            "code": auth_code.strip(),
-            "client_id": api_key.strip(),
-            "client_secret": api_secret.strip(),
-            "redirect_uri": redirect_uri.strip(),
-            "grant_" + "type": "authorization_code",
-        }
-        resp = requests.post(
-            f"https://{host}/v2/login/authorization/token",
-            headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
-            data=form,
-            timeout=10,
-        ).json()
+        form = {"code": auth_code.strip(), "client_id": api_key.strip(), "client_secret": api_secret.strip(), "redirect_uri": redirect_uri.strip(), "grant_" + "type": "authorization_code"}
+        resp = requests.post(f"https://{host}/v2/login/authorization/token", headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}, data=form, timeout=10).json()
         if resp.get("access_token"):
             tok_val = resp["access_token"]
             st.session_state["tok"] = tok_val
@@ -321,11 +261,7 @@ def render():
     saved = core.load_state() if hasattr(core, "load_state") else {}
     if not st.session_state.get("tok") and saved.get("token"):
         st.session_state["tok"] = saved["token"]
-    _sync_bg_credentials(
-        token=st.session_state.get("tok", ""),
-        tg_token=saved.get("tg_token", ""),
-        tg_chat=saved.get("tg_chat", ""),
-    )
+    _sync_bg_credentials(token=st.session_state.get("tok", ""), tg_token=saved.get("tg_token", ""), tg_chat=saved.get("tg_chat", ""))
 
     bg = core.get_bg_state() if hasattr(core, "get_bg_state") else {}
     theme_keys = list(THEME_CONFIGS.keys())
@@ -341,21 +277,9 @@ def render():
 
     ctrl_l, ctrl_r = st.columns(2)
     with ctrl_l:
-        selected_theme = st.selectbox(
-            "🎨 Color & Terminal Theme",
-            theme_keys,
-            index=theme_keys.index(saved_theme),
-            key="ui_theme_selector",
-            label_visibility="collapsed",
-        )
+        selected_theme = st.selectbox("🎨 Color & Terminal Theme", theme_keys, index=theme_keys.index(saved_theme), key="ui_theme_selector", label_visibility="collapsed")
     with ctrl_r:
-        nav_mode = st.selectbox(
-            "📐 Navigation View",
-            ["📑 Top Tab Bar", "🧭 Dropdown Menu View"],
-            index=0,
-            key="ui_nav_mode",
-            label_visibility="collapsed",
-        )
+        nav_mode = st.selectbox("📐 Navigation View", ["📑 Top Tab Bar", "🧭 Dropdown Menu View"], index=0, key="ui_nav_mode", label_visibility="collapsed")
 
     if selected_theme != st.session_state.get("ui_theme"):
         st.session_state["ui_theme"] = selected_theme
@@ -366,10 +290,17 @@ def render():
                 pass
         st.rerun()
 
-    tab_names = [
-        "🤖 Algo Engine",
-        "📈 Pro Charts & AI",
-        "🟩 Heatmaps & Views",
-        "💼 Portfolio & P&L",
-        "⛓️ Option Chain",
-        "🔬 AI Research",
+    tab_names = ["🤖 Algo Engine", "📈 Pro Charts & AI", "🟩 Heatmaps & Views", "💼 Portfolio & P&L", "⛓️ Option Chain", "🔬 AI Research", "🧪 Backtester", "📜 Audit Logs", "🔑 Token & Alerts"]
+
+    if nav_mode == "🧭 Dropdown Menu View":
+        active_sec = st.selectbox("Select Terminal Module", tab_names, key="ui_module_jump")
+        dummy = [st.container() for _ in range(7)]
+        if active_sec == tab_names[0]:
+            _render_algo_tab()
+        elif active_sec == tab_names[8]:
+            _render_token_tab(funds)
+        else:
+            idx = tab_names.index(active_sec) - 1
+            render_extra_tabs(
+                dummy[0] if idx == 0 else st.empty(),
+                dummy[1] if idx == 1 else st.empty(),
