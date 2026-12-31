@@ -7,3 +7,5 @@ upstox-python-sdk
 streamlit-autorefresh
 yfinance
 plotly
+fastapi
+uvicorn
