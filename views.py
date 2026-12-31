@@ -200,16 +200,23 @@ def _render_algo_tab():
         auto_sq = rk4.checkbox("Auto 3:15 PM Square-Off", value=bool(cur_p.get("auto_sq", True)), key="algo_auto_sq")
 
     bg["params"] = {"strategy": strategy, "segments": segments_enabled, "prod_type": prod_type, "paper_enabled": paper_enabled, "paper_capital": paper_cap, "max_paper_trades": max_paper_trades, "paper_lots": 1, "live_enabled": live_enabled, "capital": capital, "max_live_trades": max_live_trades, "lots": lots, "mode": "Live Trading (Real Money)" if live_enabled else "Paper Trading (Safe)", "auto_sq": auto_sq, "sl_pct": sl_pct, "rr_ratio": rr_ratio, "risk_pct": risk_pct, "use_atr": True, "atr_mult": 1.5, "use_pcr": False}
-
-    b1, b2, b3 = st.columns(3)
+    b1, b2, b3, b4 = st.columns(4)
     if b1.button("▶️ START 24/7 ENGINE", use_container_width=True, type="primary"):
         bg["running"] = True
         st.success("24/7 Dual-Engine Daemon Started!")
-    if b2.button("⏹️ STOP ENGINE", use_container_width=True):
+    if b2.button("🔍 SCAN NOW", use_container_width=True):
+        import scanner
+        if st.session_state.get("tok"):
+            with st.spinner("Scanning live market..."):
+                bg["last_scan"] = scanner.run_live_scanner(bg["params"])
+        else:
+            st.warning("Connect Upstox Token first!")
+    if b3.button("⏹️ STOP ENGINE", use_container_width=True):
         bg["running"] = False
         st.warning("24/7 Background Scanner Paused.")
-    if b3.button("🚨 EMERGENCY KILL-SWITCH", use_container_width=True):
+    if b4.button("🚨 EMERGENCY KILL-SWITCH", use_container_width=True):
         st.error(f"Emergency Exit: {core.emergency_exit_all() if hasattr(core, 'emergency_exit_all') else 'Done'}")
+
     st.markdown('<div class="qx-sec-hdr">⚡ Active Live Trades & Trailing Profit Monitor</div>', unsafe_allow_html=True)
     tok = st.session_state.get("tok", "")
     active_rows, closed_pos_rows = [], []
@@ -219,17 +226,20 @@ def _render_algo_tab():
             peaks = bg.get("peak_prices", {})
             for p in port_data.get("positions", []):
                 qty = int(p.get("Qty", 0))
-                sym = p.get("Symbol", "")
+                sym = str(p.get("Symbol", "")).strip()
                 buy_p = float(p.get("Buy Price", 0.0))
+                sell_p = float(p.get("Sell Price", 0.0))
                 ltp = float(p.get("LTP", 0.0))
                 pnl = float(p.get("P&L", 0.0))
+                if not sym:
+                    continue
                 if qty != 0:
                     gain_pct = ((ltp - buy_p) / buy_p * 100.0) if buy_p > 0 else 0.0
                     peak_p = max(peaks.get(p.get("Token", ""), buy_p), ltp)
                     tsl_state = "PEAK WATCH (RSI>80)" if gain_pct >= 6.0 else ("TRAILING SL ACTIVE" if gain_pct >= 1.2 else "INITIAL SL")
                     active_rows.append({"Symbol": sym, "Qty": qty, "Entry (₹)": round(buy_p, 2), "LTP (₹)": round(ltp, 2), "Peak (₹)": round(peak_p, 2), "PnL %": f"{gain_pct:+.2f}%", "Net P&L (₹)": round(pnl, 2), "Bot Protection": tsl_state})
-                else:
-                    closed_pos_rows.append({"Symbol": sym, "Buy Avg (₹)": round(buy_p, 2), "Sell Avg (₹)": round(float(p.get("Sell Price", 0.0)), 2), "Realized P&L (₹)": round(pnl, 2), "Status": "COMPLETED ✅"})
+                elif buy_p > 0 or sell_p > 0:
+                    closed_pos_rows.append({"Symbol": sym, "Buy Avg (₹)": round(buy_p, 2), "Sell Avg (₹)": round(sell_p, 2), "Realized P&L (₹)": round(pnl, 2), "Status": "COMPLETED ✅"})
         except Exception:
             pass
 
@@ -244,6 +254,8 @@ def _render_algo_tab():
     trade_logs = [str(x) for x in bg.get("logs", []) if any(k in str(x) for k in ("[LIVE]", "[PAPER]", "[TRAIL SL]", "[PEAK EXIT]", "KILL-SWITCH", "AUTO 3:15"))]
     if trade_logs:
         st.dataframe([{"Execution / Profit Lock Log": line} for line in trade_logs[:20]], use_container_width=True, hide_index=True)
+    elif not closed_pos_rows:
+        st.caption("No completed real or paper executions yet in this session.")
 
     st.markdown('<div class="qx-sec-hdr">📊 Live Scanned Shares & Signals</div>', unsafe_allow_html=True)
     last_scan = bg.get("last_scan")
@@ -276,6 +288,9 @@ def _render_algo_tab():
                     bg["logs"].insert(0, msg)
                     live_syms.append(pick_sym)
                     st.success(msg)
+    else:
+        st.info("Click '🔍 SCAN NOW' or '▶️ START 24/7 ENGINE' to populate the live shares & signals table.")
+
 def _render_token_tab(funds: dict):
     st.markdown('<div class="qx-sec-hdr">🔑 Token & Alerts (Upstox OAuth + Telegram)</div>', unsafe_allow_html=True)
     saved = core.load_state() if hasattr(core, "load_state") else {}
