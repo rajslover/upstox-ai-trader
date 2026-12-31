@@ -365,3 +365,8 @@ def render():
         ]
     )
     with tab_algo:
+        _render_algo_tab()
+    with tab_tok:
+        _render_token_tab(funds)
+    render_extra_tabs(tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs)
+
