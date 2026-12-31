@@ -69,20 +69,19 @@ FOREX_PAIRS = {
     "JPY/INR": "NCD_FO|JPYINR",
 }
 
-
 @st.cache_resource
 def get_bg_state():
     return {
         "running": False,
         "auto_sq_done": False,
-        "exec_syms": list(),
-        "logs": list(),
+        "exec_syms": [],
+        "logs": [],
         "last_scan": None,
         "params": {},
+        "peak_prices": {},
         "tg_offset": 0,
         "thread_started": False,
     }
-
 
 def load_state():
     today_str = datetime.now(IST).strftime("%Y-%m-%d")
@@ -105,7 +104,6 @@ def load_state():
             pass
     return default
 
-
 def save_state(**kwargs):
     data = load_state()
     data["date"] = datetime.now(IST).strftime("%Y-%m-%d")
@@ -115,10 +113,12 @@ def save_state(**kwargs):
     with open(TOKEN_FILE, "w") as f:
         json.dump(data, f, indent=2)
 
-
 def _active_token(access_token: str = None):
     if access_token:
         return access_token.strip()
+    bg_tok = get_bg_state().get("token", "").strip()
+    if bg_tok:
+        return bg_tok
     try:
         if st.session_state.get("tok"):
             return st.session_state.get("tok").strip()
@@ -126,11 +126,10 @@ def _active_token(access_token: str = None):
         pass
     return load_state().get("token", "").strip()
 
-
 def send_telegram(msg: str):
     st_data = load_state()
-    bot_tok = st_data.get("tg_token", "").strip()
-    chat_id = str(st_data.get("tg_chat", "")).strip()
+    bot_tok = (get_bg_state().get("tg_token") or st_data.get("tg_token", "")).strip()
+    chat_id = str(get_bg_state().get("tg_chat") or st_data.get("tg_chat", "")).strip()
     if bot_tok and chat_id:
         try:
             tg_domain = "api" + ".telegram.org"
@@ -139,12 +138,10 @@ def send_telegram(msg: str):
         except Exception:
             pass
 
-
 def get_api_client(access_token: str = None):
     cfg = upstox_client.Configuration()
     cfg.access_token = _active_token(access_token)
     return upstox_client.ApiClient(cfg)
-
 
 def _upstox_headers(access_token: str = None):
     return {
@@ -152,7 +149,6 @@ def _upstox_headers(access_token: str = None):
         "Content-Type": "application/json",
         "Authorization": f"Bearer {_active_token(access_token)}",
     }
-
 
 def _build_order(qty, prod, inst_key, side, otype="MARKET", price=0.0, trig=0.0, tag="QX"):
     return {
@@ -169,7 +165,6 @@ def _build_order(qty, prod, inst_key, side, otype="MARKET", price=0.0, trig=0.0,
         "is_amo": False,
     }
 
-
 def _send_proxy_order(payload: dict):
     api_host = "api" + ".upstox.com"
     url = f"https://{api_host}/v2/order/place"
@@ -179,11 +174,10 @@ def _send_proxy_order(payload: dict):
         raise Exception(f"({r.status_code}) {data}")
     return data["data"]["order_id"]
 
-
 @st.cache_data(ttl=3600, show_spinner="Loading NSE, BSE, MCX & Forex...")
 def cached_fo():
     fo_domain = "assets" + ".upstox.com"
-    out = list()
+    out = []
     targets = [("NSE", "NSE_FO"), ("BSE", "BSE_FO"), ("MCX", "MCX_FO"), ("NSE", "NCD_FO")]
     valid_types = ("CE", "PE", "FUT", "FUTCOM", "FUTCUR")
     for exch, seg in targets:
@@ -195,7 +189,6 @@ def cached_fo():
         except Exception:
             pass
     return out
-
 
 def get_opt(underlying: str, spot: float, opt_type: str):
     nm_map = {
@@ -217,7 +210,6 @@ def get_opt(underlying: str, spot: float, opt_type: str):
     atm = min(strikes, key=lambda s: abs(s - spot))
     matches = sorted([x for x in fo_list if float(x["strike_price"]) == atm], key=lambda x: x.get("expiry", 0))
     return matches[0] if matches else None
-
 
 def get_nearest_future(underlying: str):
     nm_map = {
@@ -247,7 +239,6 @@ def get_nearest_future(underlying: str):
         return None
     return sorted(futs, key=lambda x: x.get("expiry", 0))[0]
 
-
 def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_price, tgt_price, tag="QX"):
     ts = datetime.now(IST).strftime("%H:%M:%S")
     sl_trig = round(sl_price, 1)
@@ -262,16 +253,14 @@ def place_bracket_order(mode, order_api, qty, prod, inst_key, symbol, ltp, sl_pr
     log = f"[{ts}] [LIVE] BUY {symbol} ({qty}) | Ent:{id_ent} | SL:{id_sl} | Tgt:{round(tgt_price, 1)}"
     send_telegram(log)
     return log
-
-
 def emergency_exit_all():
     bg = get_bg_state()
     api_host = "api" + ".upstox.com"
     hdrs = _upstox_headers()
-    actions = list()
+    actions = []
     pending = ("open", "trigger pending", "validation pending")
     try:
-        book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
+        book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or []
         for o in book:
             if o.get("status") in pending:
                 oid = o["order_id"]
@@ -281,7 +270,7 @@ def emergency_exit_all():
         actions.append(f"Cancel Err: {e}")
     time.sleep(1.0)
     try:
-        pos = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or list()
+        pos = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or []
         for p in pos:
             net_qty = int(p.get("quantity", 0))
             if net_qty != 0:
@@ -294,6 +283,109 @@ def emergency_exit_all():
     send_telegram("KILL-SWITCH:\n" + ("\n".join(actions) if actions else "No active positions."))
     return actions
 
+def _check_5m_rsi_peak_reversal(ikey: str) -> tuple:
+    """Checks 5-minute intraday candles for RSI > 80 overbought hook-down reversal."""
+    try:
+        import pandas as pd
+        hist_api = upstox_client.HistoryApi(get_api_client())
+        resp = hist_api.get_intra_day_candle_data(instrument_key=ikey, interval="1minute", api_version="2.0")
+        candles = getattr(getattr(resp, "data", None), "candles", None) or []
+        if len(candles) < 80:
+            return False, 0.0
+        df = pd.DataFrame(candles, columns=["ts", "o", "h", "l", "c", "v", "oi"]).iloc[::-1].reset_index(drop=True)
+        closes_5m = df["c"].iloc[::5].reset_index(drop=True)
+        if len(closes_5m) < 16:
+            return False, 0.0
+        delta = closes_5m.diff()
+        gain = delta.where(delta > 0, 0.0).rolling(14).mean()
+        loss = (-delta.where(delta < 0, 0.0)).rolling(14).mean()
+        rsi = 100 - (100 / (1 + (gain / loss.replace(0, float("nan")))))
+        curr_rsi = float(rsi.iloc[-1])
+        prev_rsi = float(rsi.iloc[-2])
+        if prev_rsi >= 80.0 and curr_rsi < prev_rsi:
+            return True, round(curr_rsi, 1)
+        return False, round(curr_rsi, 1)
+    except Exception:
+        return False, 0.0
+
+def manage_trailing_sl_and_peak_exit():
+    """Trails SL upward to lock maximum profit and exits at peak on 5m RSI > 80 reversal."""
+    bg = get_bg_state()
+    if not bg.get("running") or not str(bg.get("params", {}).get("mode", "")).startswith("Live"):
+        return
+    api_host = "api" + ".upstox.com"
+    hdrs = _upstox_headers()
+    trail_gap_pct = float(bg.get("params", {}).get("sl_pct", 1.5)) / 100.0
+    peaks = bg.setdefault("peak_prices", {})
+
+    try:
+        pos_resp = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json()
+        positions = [p for p in (pos_resp.get("data") or []) if int(p.get("quantity", 0)) > 0]
+        if not positions:
+            return
+
+        book_resp = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json()
+        open_sl_orders = [
+            o for o in (book_resp.get("data") or [])
+            if o.get("status") in ("trigger pending", "open") and o.get("transaction_type") == "SELL" and "SL" in str(o.get("order_type", ""))
+        ]
+
+        for p in positions:
+            ikey = p.get("instrument_token")
+            sym = p.get("trading_symbol", ikey)
+            net_qty = int(p.get("quantity", 0))
+            avg_buy = float(p.get("average_price") or p.get("buy_price") or 0.0)
+            ltp = float(p.get("last_price") or 0.0)
+            if avg_buy <= 0 or ltp <= avg_buy:
+                continue
+
+            prev_peak = peaks.get(ikey, avg_buy)
+            curr_peak = max(prev_peak, ltp)
+            peaks[ikey] = curr_peak
+            profit_pct = ((ltp - avg_buy) / avg_buy) * 100.0
+            peak_profit_pct = ((curr_peak - avg_buy) / avg_buy) * 100.0
+
+            # 1. RSI Overbought Peak Exit (when profit >= +6% and 5m RSI hooks down from >= 80)
+            if profit_pct >= 6.0:
+                is_peak_rev, rsi_val = _check_5m_rsi_peak_reversal(ikey)
+                if is_peak_rev:
+                    for o in open_sl_orders:
+                        if o.get("instrument_token") == ikey:
+                            requests.delete(f"{api_host}/v2/order/cancel?order_id={o['order_id']}", headers=hdrs, proxies=PROXIES, timeout=10)
+                    time.sleep(0.5)
+                    oid = _send_proxy_order(_build_order(net_qty, p["product"], ikey, "SELL", "MARKET", 0.0, 0.0, "QX_PEAK"))
+                    msg = f"[PEAK EXIT] {sym} booked at +{profit_pct:.1f}% (Rs.{ltp}) on 5m RSI({rsi_val}) reversal -> {oid}"
+                    bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] {msg}")
+                    send_telegram(msg)
+                    continue
+
+            # 2. Dynamic Trailing Stop-Loss (activates at +1.2% profit)
+            if peak_profit_pct < 1.2:
+                continue
+
+            new_trig = round(max(avg_buy * 1.002, curr_peak * (1.0 - trail_gap_pct)), 1)
+            new_lim = round(new_trig * 0.995, 1)
+
+            for o in open_sl_orders:
+                if o.get("instrument_token") == ikey:
+                    old_trig = float(o.get("trigger_price") or 0.0)
+                    if new_trig > old_trig + 0.15:
+                        mod_payload = {
+                            "quantity": int(o["quantity"]),
+                            "validity": "DAY",
+                            "price": new_lim,
+                            "order_id": o["order_id"],
+                            "order_type": "SL",
+                            "disclosed_quantity": 0,
+                            "trigger_price": new_trig,
+                        }
+                        r = requests.put(f"https://{api_host}/v2/order/modify", headers=hdrs, json=mod_payload, proxies=PROXIES, timeout=10)
+                        if r.status_code == 200:
+                            msg = f"[TRAIL SL] {sym} Peak: Rs.{curr_peak} (+{peak_profit_pct:.1f}%) -> SL raised Rs.{old_trig} -> Rs.{new_trig}"
+                            bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] {msg}")
+                            send_telegram(msg)
+    except Exception as e:
+        bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [TRAIL ERR] {e}")
 
 def check_auto_squareoff():
     bg = get_bg_state()
@@ -304,11 +396,10 @@ def check_auto_squareoff():
             res = emergency_exit_all()
             bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] AUTO 3:15 PM SQUARE-OFF: {res}")
 
-
 def _poll_telegram_commands():
     st_data = load_state()
-    bot_tok = st_data.get("tg_token", "").strip()
-    chat_id = str(st_data.get("tg_chat", "")).strip()
+    bot_tok = (get_bg_state().get("tg_token") or st_data.get("tg_token", "")).strip()
+    chat_id = str(get_bg_state().get("tg_chat") or st_data.get("tg_chat", "")).strip()
     if not bot_tok or not chat_id:
         return
     bg = get_bg_state()
@@ -336,7 +427,6 @@ def _poll_telegram_commands():
     except Exception:
         pass
 
-
 def _background_worker():
     import scanner
     bg = get_bg_state()
@@ -344,18 +434,18 @@ def _background_worker():
         try:
             _poll_telegram_commands()
             now_ist = datetime.now(IST)
-            # Reset daily flags at 09:00 AM IST
             if now_ist.hour == 9 and now_ist.minute == 0:
                 bg["auto_sq_done"] = False
                 bg["exec_syms"] = []
+                bg["peak_prices"] = {}
 
             if bg.get("running"):
                 tok = _active_token()
                 if not tok:
                     bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] [WAIT] No active Upstox token found.")
                 else:
-                    # Check market hours (09:15 to 15:25 IST on weekdays) or MCX/Forex
                     check_auto_squareoff()
+                    manage_trailing_sl_and_peak_exit()
                     df = scanner.run_live_scanner(bg.get("params", {}))
                     if df is not None and not df.empty:
                         bg["last_scan"] = df
@@ -364,17 +454,4 @@ def _background_worker():
                             0,
                             f"[{now_ist.strftime('%H:%M:%S')}] Scanned {len(df)} instruments | Active Signals: {len(sigs)}",
                         )
-                    else:
-                        bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] Scan returned 0 rows (check market hours/API).")
         except Exception as e:
-            bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [DAEMON ERR] {e}")
-        time.sleep(45)
-
-
-def start_background_daemon():
-    bg = get_bg_state()
-    if not bg.get("thread_started"):
-        bg["thread_started"] = True
-        t = threading.Thread(target=_background_worker, daemon=True)
-        t.start()
-        bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] Background 24/7 Daemon Initialized.")
