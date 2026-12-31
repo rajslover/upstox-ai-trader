@@ -294,13 +294,20 @@ def render():
 
     if nav_mode == "🧭 Dropdown Menu View":
         active_sec = st.selectbox("Select Terminal Module", tab_names, key="ui_module_jump")
-        dummy = [st.container() for _ in range(7)]
-        if active_sec == tab_names[0]:
+        idx = tab_names.index(active_sec)
+        if idx == 0:
             _render_algo_tab()
-        elif active_sec == tab_names[8]:
+        elif idx == 8:
             _render_token_tab(funds)
         else:
-            idx = tab_names.index(active_sec) - 1
-            render_extra_tabs(
-                dummy[0] if idx == 0 else st.empty(),
-                dummy[1] if idx == 1 else st.empty(),
+            slots = [st.container() if i == (idx - 1) else st.empty() for i in range(7)]
+            render_extra_tabs(*slots)
+    else:
+        tab_algo, tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs, tab_tok = st.tabs(tab_names)
+        with tab_algo:
+            _render_algo_tab()
+        with tab_tok:
+            _render_token_tab(funds)
+        render_extra_tabs(tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs)
+
+
