@@ -76,11 +76,42 @@ THEME_CONFIGS = {
 def _build_theme_css(theme_name: str) -> str:
     t = THEME_CONFIGS.get(theme_name, THEME_CONFIGS["🟣 Upstox Midnight Pro"])
     is_light = "Light" in theme_name
-    input_bg = "#FFFFFF" if is_light else "rgba(17, 20, 30, 0.85)"
+    input_bg = "#FFFFFF" if is_light else "#161923"
+    dropdown_hover = "#E2E8F0" if is_light else "#262B3D"
     grid_css = f"background-image: {t['grid_overlay']}; background-size: 28px 28px;" if t["grid_overlay"] != "none" else ""
     active_tab_text = "#030B08" if "Matrix" in theme_name else "#FFFFFF"
     tag_open = "<" + "style>"
     tag_close = "</" + "style>"
+
+    rules = [
+        f"html, body, [class*='css'] {{ font-family: {t['font']} !important; color: {t['text']} !important; }}",
+        f".stApp {{ background: {t['bg']} !important; {grid_css} color: {t['text']} !important; }}",
+        "header[data-testid='stHeader'] { background: rgba(0,0,0,0) !important; z-index: 999 !important; }",
+        ".block-container { padding-top: 3.4rem !important; max-width: 1400px !important; }",
+        "@keyframes upxMarquee { 0% { transform: translateX(0%); } 100% { transform: translateX(-50%); } }",
+        "@keyframes pulseGlow { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }",
+        f".upx-ticker-wrap {{ display: flex; align-items: center; justify-content: space-between; background: {t['ticker_bg']}; backdrop-filter: blur(10px); border: 1px solid {t['border']}; padding: 8px 12px; margin-bottom: 10px; border-radius: {t['radius']}; box-shadow: {t['shadow']}; gap: 8px; }}",
+        ".upx-marquee-box { flex: 1; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, transparent, black 3%, black 97%, transparent); }",
+        f".upx-marquee-track {{ display: inline-flex; gap: 24px; animation: upxMarquee 26s linear infinite; font-family: {t['mono']}; font-size: 12px; }}",
+        f".upx-corner-box {{ display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-family: {t['mono']}; font-size: 11px; background: {t['tab_bar_bg']}; padding: 4px 8px; border-radius: {t['radius']}; border: 1px solid {t['border']}; }}",
+        f".upx-section-title {{ font-size: 16px; font-weight: 800; color: {t['text']} !important; margin: 6px 0 12px 0; padding-bottom: 6px; border-bottom: 2px solid {t['accent']}; }}",
+        ".upx-pill-green { background: rgba(16, 185, 129, 0.2); color: #10B981 !important; border: 1px solid #10B981; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 800; animation: pulseGlow 2s infinite; }",
+        f".upx-pill-purple {{ background: rgba(124, 58, 237, 0.2); color: {t['accent']} !important; border: 1px solid {t['accent']}; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 800; }}",
+        f"div[data-testid='stMetric'] {{ background: {t['card_bg']} !important; border: 1px solid {t['border']} !important; border-left: 4px solid {t['accent']} !important; border-radius: {t['radius']} !important; padding: 12px 14px !important; box-shadow: {t['shadow']} !important; }}",
+        f"div[data-testid='stMetricLabel'], div[data-testid='stMetricLabel'] p {{ color: {t['muted']} !important; font-weight: 700 !important; opacity: 1 !important; }}",
+        f"div[data-testid='stMetricValue'], div[data-testid='stMetricValue'] div {{ font-family: {t['mono']} !important; color: {t['text']} !important; font-size: 1.3rem !important; }}",
+        f".stTabs [data-baseweb='tab-list'] {{ gap: 6px; background: {t['tab_bar_bg']} !important; padding: 6px; border-radius: {t['radius']}; border: 1px solid {t['border']}; overflow-x: auto; }}",
+        f".stTabs [data-baseweb='tab'] {{ background: transparent !important; color: {t['text']} !important; opacity: 0.78; border-radius: {t['radius']}; font-weight: 700; font-size: 12.5px; padding: 7px 12px; }}",
+        f".stTabs [aria-selected='true'] {{ background: {t['accent_grad']} !important; color: {active_tab_text} !important; opacity: 1 !important; }}",
+        f".stTabs [aria-selected='true'] p {{ color: {active_tab_text} !important; }}",
+        f"div[data-baseweb='select'] > div, div[data-baseweb='select'] > div > div, div[data-baseweb='input'] > div, div[data-baseweb='base-input'] {{ background-color: {input_bg} !important; border-color: {t['border']} !important; border-radius: {t['radius']} !important; color: {t['text']} !important; }}",
+        f"div[data-baseweb='select'] span, div[data-baseweb='select'] input, div[data-baseweb='select'] svg {{ color: {t['text']} !important; fill: {t['text']} !important; }}",
+        f"ul[role='listbox'], ul[role='listbox'] li {{ background-color: {input_bg} !important; color: {t['text']} !important; }}",
+        f"ul[role='listbox'] li:hover {{ background-color: {dropdown_hover} !important; }}",
+        f"div.stButton > button {{ border-radius: {t['radius']} !important; border: 1px solid {t['border']} !important; background-color: {input_bg} !important; color: {t['text']} !important; font-weight: 700 !important; }}",
+        f"div.stButton > button[kind='primary'] {{ background: {t['accent_grad']} !important; border: none !important; color: {active_tab_text} !important; }}",
+    ]
+    return tag_open + "".join(rules) + tag_close
 
     rules = [
         f"html, body, [class*='css'] {{ font-family: {t['font']} !important; color: {t['text']} !important; }}",
