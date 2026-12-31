@@ -173,3 +173,206 @@ def _render_algo_tab():
         st.markdown('<div class="qx-sec-hdr">🧪 BOX 1: Paper Trading (24/7 Continuous)</div>', unsafe_allow_html=True)
         paper_enabled = st.toggle("Enable Continuous Paper Trading", value=bool(cur_p.get("paper_enabled", True)), key="paper_mode_toggle")
         p_c1, p_c2 = st.columns(2)
+        paper_cap = p_c1.number_input("Virtual Capital (₹)", min_value=5000, value=int(cur_p.get("paper_capital", 50000)), step=5000, key="paper_cap")
+        max_paper_trades = p_c2.number_input("Max Paper Trades", min_value=1, max_value=50, value=int(cur_p.get("max_paper_trades", 5)), step=1, key="paper_max_t")
+        if st.button("🔄 Reset Paper Counter", use_container_width=True, key="btn_rst_paper"):
+            bg["paper_exec_syms"] = []
+            st.info("Paper trade counter reset to 0.")
+
+    with box_live:
+        st.markdown('<div class="qx-sec-hdr">💰 BOX 2: Real Money Live Trading</div>', unsafe_allow_html=True)
+        live_enabled = st.toggle("🔴 ACTIVATE LIVE REAL-MONEY AUTO-TRADE", value=bool(cur_p.get("live_enabled", False)), key="live_trading_mode")
+        l_c1, l_c2, l_c3 = st.columns(3)
+        capital = l_c1.number_input("Real Capital (₹)", min_value=1000, value=int(cur_p.get("capital", 12000)), step=1000, key="algo_cap")
+        max_live_trades = l_c2.number_input("Max Live Trades", min_value=1, max_value=25, value=int(cur_p.get("max_live_trades", 1)), step=1, key="algo_max_trades")
+        lots = l_c3.number_input("Live Lots", min_value=1, max_value=50, value=int(cur_p.get("lots", 1)), step=1, key="algo_lots")
+        if st.button("🔄 Reset Live Counter", use_container_width=True, key="btn_rst_live"):
+            bg["live_exec_syms"] = []
+            bg["exec_syms"] = []
+            bg["peak_prices"] = {}
+            st.info("Live trade counter reset to 0.")
+
+    with st.expander("⚙️ Risk, Trailing SL & Peak Profit Exit Settings", expanded=False):
+        rk1, rk2, rk3, rk4 = st.columns(4)
+        sl_pct = rk1.number_input("Trailing / Initial SL (%)", min_value=0.2, max_value=15.0, value=float(cur_p.get("sl_pct", 1.5)), step=0.1, key="algo_sl_pct")
+        rr_ratio = rk2.number_input("Reward:Risk Ratio", min_value=1.0, max_value=10.0, value=float(cur_p.get("rr_ratio", 2.0)), step=0.5, key="algo_rr")
+        risk_pct = rk3.number_input("Risk per Trade (%)", min_value=0.2, max_value=10.0, value=float(cur_p.get("risk_pct", 1.5)), step=0.25, key="algo_risk_pct")
+        auto_sq = rk4.checkbox("Auto 3:15 PM Square-Off", value=bool(cur_p.get("auto_sq", True)), key="algo_auto_sq")
+
+    bg["params"] = {"strategy": strategy, "segments": segments_enabled, "prod_type": prod_type, "paper_enabled": paper_enabled, "paper_capital": paper_cap, "max_paper_trades": max_paper_trades, "paper_lots": 1, "live_enabled": live_enabled, "capital": capital, "max_live_trades": max_live_trades, "lots": lots, "mode": "Live Trading (Real Money)" if live_enabled else "Paper Trading (Safe)", "auto_sq": auto_sq, "sl_pct": sl_pct, "rr_ratio": rr_ratio, "risk_pct": risk_pct, "use_atr": True, "atr_mult": 1.5, "use_pcr": False}
+
+    b1, b2, b3 = st.columns(3)
+    if b1.button("▶️ START 24/7 ENGINE", use_container_width=True, type="primary"):
+        bg["running"] = True
+        st.success("24/7 Dual-Engine Daemon Started!")
+    if b2.button("⏹️ STOP ENGINE", use_container_width=True):
+        bg["running"] = False
+        st.warning("24/7 Background Scanner Paused.")
+    if b3.button("🚨 EMERGENCY KILL-SWITCH", use_container_width=True):
+        st.error(f"Emergency Exit: {core.emergency_exit_all() if hasattr(core, 'emergency_exit_all') else 'Done'}")
+    st.markdown('<div class="qx-sec-hdr">⚡ Active Live Trades & Trailing Profit Monitor</div>', unsafe_allow_html=True)
+    tok = st.session_state.get("tok", "")
+    active_rows, closed_pos_rows = [], []
+    if tok:
+        try:
+            port_data = fetch_upstox_orders_positions_holdings(tok)
+            peaks = bg.get("peak_prices", {})
+            for p in port_data.get("positions", []):
+                qty = int(p.get("Qty", 0))
+                sym = p.get("Symbol", "")
+                buy_p = float(p.get("Buy Price", 0.0))
+                ltp = float(p.get("LTP", 0.0))
+                pnl = float(p.get("P&L", 0.0))
+                if qty != 0:
+                    gain_pct = ((ltp - buy_p) / buy_p * 100.0) if buy_p > 0 else 0.0
+                    peak_p = max(peaks.get(p.get("Token", ""), buy_p), ltp)
+                    tsl_state = "PEAK WATCH (RSI>80)" if gain_pct >= 6.0 else ("TRAILING SL ACTIVE" if gain_pct >= 1.2 else "INITIAL SL")
+                    active_rows.append({"Symbol": sym, "Qty": qty, "Entry (₹)": round(buy_p, 2), "LTP (₹)": round(ltp, 2), "Peak (₹)": round(peak_p, 2), "PnL %": f"{gain_pct:+.2f}%", "Net P&L (₹)": round(pnl, 2), "Bot Protection": tsl_state})
+                else:
+                    closed_pos_rows.append({"Symbol": sym, "Buy Avg (₹)": round(buy_p, 2), "Sell Avg (₹)": round(float(p.get("Sell Price", 0.0)), 2), "Realized P&L (₹)": round(pnl, 2), "Status": "COMPLETED ✅"})
+        except Exception:
+            pass
+
+    if active_rows:
+        st.dataframe(active_rows, use_container_width=True, hide_index=True)
+    else:
+        st.info("No live real-money positions open right now. Toggle ON 'Box 2: Real Money Live Trading' whenever you want live execution.")
+
+    st.markdown('<div class="qx-sec-hdr">✅ Completed Real Trades & Paper Sandbox Executions</div>', unsafe_allow_html=True)
+    if closed_pos_rows:
+        st.dataframe(closed_pos_rows, use_container_width=True, hide_index=True)
+    trade_logs = [str(x) for x in bg.get("logs", []) if any(k in str(x) for k in ("[LIVE]", "[PAPER]", "[TRAIL SL]", "[PEAK EXIT]", "KILL-SWITCH", "AUTO 3:15"))]
+    if trade_logs:
+        st.dataframe([{"Execution / Profit Lock Log": line} for line in trade_logs[:20]], use_container_width=True, hide_index=True)
+
+    st.markdown('<div class="qx-sec-hdr">📊 Live Scanned Shares & Signals</div>', unsafe_allow_html=True)
+    last_scan = bg.get("last_scan")
+    if last_scan is not None and not last_scan.empty:
+        st.dataframe(last_scan, use_container_width=True, hide_index=True)
+        sig_df = last_scan[last_scan["Signal"] != "WAIT"]
+        if not sig_df.empty and tok:
+            m1, m2 = st.columns([2, 1])
+            pick_sym = m1.selectbox("⚡ Manual Live Execute Any Active Signal Now:", sig_df["Symbol"].tolist(), key="man_live_sym")
+            m2.markdown("<div style='padding-top:28px;'></div>", unsafe_allow_html=True)
+            if m2.button("🚀 EXECUTE LIVE NOW", use_container_width=True, type="primary", key="btn_man_live_exec"):
+                row = sig_df[sig_df["Symbol"] == pick_sym].iloc[0]
+                sl_d = float(row["ATR"]) * 1.5
+                ltp_v = float(row["LTP"])
+                rr_v = float(cur_p.get("rr_ratio", 2.0))
+                if row["Segment"] == "INDEX":
+                    opt = core.get_opt(pick_sym, ltp_v, "CE" if "CE" in row["Signal"] else "PE")
+                    if opt:
+                        q_api = upstox_client.MarketQuoteApi(core.get_api_client())
+                        oltp = float(list(q_api.ltp(symbol=opt["instrument_key"], api_version="2.0").data.values())[0].last_price)
+                        qty = int(opt["lot_size"]) * int(lots)
+                        msg = core.place_bracket_order("Live Trading (Real Money)", None, qty, "I", opt["instrument_key"], opt["trading_symbol"], oltp, oltp * (1 - sl_pct / 100), oltp * (1 + (sl_pct * rr_v) / 100), tag="QX_MAN")
+                        bg["logs"].insert(0, msg)
+                        live_syms.append(pick_sym)
+                        st.success(msg)
+                else:
+                    qty = max(1, int((float(capital) * (float(risk_pct) / 100)) / max(sl_d, 1.0)))
+                    p_code = "D" if "Delivery" in prod_type else "I"
+                    msg = core.place_bracket_order("Live Trading (Real Money)", None, qty, p_code, row["Token"], pick_sym, ltp_v, ltp_v - sl_d, ltp_v + (sl_d * rr_v), tag="QX_MAN")
+                    bg["logs"].insert(0, msg)
+                    live_syms.append(pick_sym)
+                    st.success(msg)
+def _render_token_tab(funds: dict):
+    st.markdown('<div class="qx-sec-hdr">🔑 Token & Alerts (Upstox OAuth + Telegram)</div>', unsafe_allow_html=True)
+    saved = core.load_state() if hasattr(core, "load_state") else {}
+    st.info(f"👤 {funds.get('user_name', 'TRADER')} | Available Margin: ₹{funds.get('available_margin', 0.0):,.2f}")
+    api_key = st.text_input("API Key", value=saved.get("api_key", ""), type="password", key="upx_api_key")
+    api_secret = st.text_input("API Secret", value=saved.get("api_secret", ""), type="password", key="upx_api_secret")
+    redirect_uri = st.text_input("Redirect URI", value="https://127.0.0.1", key="upx_redir")
+
+    if api_key:
+        enc = urllib.parse.quote(redirect_uri.strip(), safe="")
+        host = "api" + ".upstox.com"
+        st.link_button("🔗 Step 1 Login to Upstox", f"https://{host}/v2/login/authorization/dialog?response_type=code&client_id={api_key.strip()}&redirect_uri={enc}", use_container_width=True)
+
+    auth_code = st.text_input("Paste code=... from Redirect URL", key="upx_auth_code")
+    if st.button("⚡ Generate & Save Daily Access Token", use_container_width=True) and api_key and api_secret and auth_code:
+        host = "api" + ".upstox.com"
+        form = {"code": auth_code.strip(), "client_id": api_key.strip(), "client_secret": api_secret.strip(), "redirect_uri": redirect_uri.strip(), "grant_" + "type": "authorization_code"}
+        resp = requests.post(f"https://{host}/v2/login/authorization/token", headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}, data=form, timeout=10).json()
+        if resp.get("access_token"):
+            tok_val = resp["access_token"]
+            st.session_state["tok"] = tok_val
+            _sync_bg_credentials(token=tok_val)
+            if hasattr(core, "save_state"):
+                core.save_state(token=tok_val, api_key=api_key.strip(), api_secret=api_secret.strip())
+            st.success("Daily Access Token Saved!")
+            st.rerun()
+        else:
+            st.error(f"Token Failed: {resp}")
+
+    direct_tok = st.text_input("Or Paste Token Directly", value=st.session_state.get("tok", saved.get("token", "")), type="password", key="direct_tok")
+    if direct_tok and direct_tok.strip() != st.session_state.get("tok", ""):
+        clean_tok = direct_tok.strip()
+        st.session_state["tok"] = clean_tok
+        _sync_bg_credentials(token=clean_tok)
+        if hasattr(core, "save_state"):
+            core.save_state(token=clean_tok, api_key=api_key.strip(), api_secret=api_secret.strip())
+        st.rerun()
+
+    tg_tok = st.text_input("Telegram Bot Token", value=saved.get("tg_token", ""), type="password", key="tg_bot_tok")
+    tg_chat = st.text_input("Authorized Chat ID", value=saved.get("tg_chat", ""), key="tg_chat_id")
+    if st.button("💾 Save & Test Telegram", use_container_width=True):
+        _sync_bg_credentials(tg_token=tg_tok.strip(), tg_chat=tg_chat.strip())
+        if hasattr(core, "save_state"):
+            core.save_state(tg_token=tg_tok.strip(), tg_chat=tg_chat.strip())
+        if hasattr(core, "send_telegram"):
+            core.send_telegram("QuantX Pro Connected!")
+        st.success("Saved!")
+
+def render():
+    saved = core.load_state() if hasattr(core, "load_state") else {}
+    if not st.session_state.get("tok") and saved.get("token"):
+        st.session_state["tok"] = saved["token"]
+    _sync_bg_credentials(token=st.session_state.get("tok", ""), tg_token=saved.get("tg_token", ""), tg_chat=saved.get("tg_chat", ""))
+
+    bg = core.get_bg_state() if hasattr(core, "get_bg_state") else {}
+    theme_keys = list(THEME_CONFIGS.keys())
+    saved_theme = st.session_state.get("ui_theme") or saved.get("ui_theme") or theme_keys[0]
+    if saved_theme not in theme_keys:
+        saved_theme = theme_keys[0]
+
+    funds = fetch_upstox_profile_and_funds(st.session_state.get("tok", ""))
+    st.session_state["upx_funds"] = funds
+
+    st.markdown(_build_theme_css(saved_theme), unsafe_allow_html=True)
+    _render_terminal_header(funds, saved_theme, bool(bg.get("running")))
+
+    ctrl_l, ctrl_r = st.columns(2)
+    with ctrl_l:
+        selected_theme = st.selectbox("🎨 Color & Terminal Theme", theme_keys, index=theme_keys.index(saved_theme), key="ui_theme_selector", label_visibility="collapsed")
+    with ctrl_r:
+        nav_mode = st.selectbox("📐 Navigation View", ["📑 Top Tab Bar", "🧭 Dropdown Menu View"], index=0, key="ui_nav_mode", label_visibility="collapsed")
+
+    if selected_theme != st.session_state.get("ui_theme"):
+        st.session_state["ui_theme"] = selected_theme
+        if hasattr(core, "save_state"):
+            try:
+                core.save_state(ui_theme=selected_theme)
+            except Exception:
+                pass
+        st.rerun()
+
+    tab_names = ["🤖 Algo Engine", "📈 Pro Charts & AI", "🟩 Heatmaps & Views", "💼 Portfolio & P&L", "⛓️ Option Chain", "🔬 AI Research", "🧪 Backtester", "📜 Audit Logs", "🔑 Token & Alerts"]
+
+    if nav_mode == "🧭 Dropdown Menu View":
+        active_sec = st.selectbox("Select Terminal Module", tab_names, key="ui_module_jump")
+        idx = tab_names.index(active_sec)
+        if idx == 0:
+            _render_algo_tab()
+        elif idx == 8:
+            _render_token_tab(funds)
+        else:
+            slots = [st.container() if i == (idx - 1) else st.empty() for i in range(7)]
+            render_extra_tabs(*slots)
+    else:
+        tab_algo, tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs, tab_tok = st.tabs(tab_names)
+        with tab_algo:
+            _render_algo_tab()
+        with tab_tok:
+            _render_token_tab(funds)
+        render_extra_tabs(tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs)
