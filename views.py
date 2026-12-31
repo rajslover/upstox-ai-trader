@@ -82,7 +82,6 @@ def _build_theme_css(theme_name: str) -> str:
 
     return (
         "<style>"
-        "@import url('https://googleapis.com');"
         f"html, body, [class*='css'] {{ font-family: {t['font']} !important; color: {t['text']} !important; }}"
         f".stApp {{ background: {t['bg']} !important; {grid_css} color: {t['text']} !important; }}"
         "header[data-testid='stHeader'] { background: transparent !important; }"
@@ -111,7 +110,6 @@ def _build_theme_css(theme_name: str) -> str:
 
 
 def _sync_bg_credentials(token: str = "", tg_token: str = "", tg_chat: str = ""):
-    """Keeps background thread state synchronized with session credentials without using st.session_state in threads."""
     if hasattr(core, "get_bg_state"):
         bg = core.get_bg_state()
         if token:
@@ -181,3 +179,7 @@ def _render_algo_tab():
         "Momentum Breakout (EMA + BB)",
     ]
     saved_strat = cur_p.get("strategy", strategies[0])
+    strat_idx = strategies.index(saved_strat) if saved_strat in strategies else 0
+
+    col_a, col_b = st.columns(2)
+    with col_a:
