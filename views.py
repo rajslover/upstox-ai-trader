@@ -160,13 +160,13 @@ def _render_algo_tab():
     bg = (
         core.get_bg_state()
         if hasattr(core, "get_bg_state")
-        else {"running": False, "exec_syms": list(), "logs": list(), "params": {}}
+        else {"running": False, "exec_syms": [], "logs": [], "params": {}}
     )
     cur_p = bg.get("params", {})
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Engine Status", "RUNNING 24/7" if bg.get("running") else "STANDBY", "Auto Square-Off 3:15 PM")
-    c2.metric("Trades Today", f"{len(bg.get('exec_syms', list()))}", "SEBI UDAPI1154")
+    c2.metric("Trades Today", f"{len(bg.get('exec_syms', []))}", "SEBI UDAPI1154")
     c3.metric("Static IP", "2.57.20.2:6983", "Webshare Proxy")
     c4.metric("Demat Safe", "LOCKED", "Holdings Excluded")
 
@@ -183,3 +183,4 @@ def _render_algo_tab():
 
     col_a, col_b = st.columns(2)
     with col_a:
+        strategy = st.selectbox("Strategy", strategies, index=strat_idx, key="algo_strategy")
