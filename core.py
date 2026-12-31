@@ -300,3 +300,81 @@ def check_auto_squareoff():
     now_ist = datetime.now(IST)
     if now_ist >= now_ist.replace(hour=15, minute=15, second=0, microsecond=0) and not bg.get("auto_sq_done", False):
         bg["auto_sq_done"] = True
+        if bg.get("params", {}).get("auto_sq", True):
+            res = emergency_exit_all()
+            bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] AUTO 3:15 PM SQUARE-OFF: {res}")
+
+
+def _poll_telegram_commands():
+    st_data = load_state()
+    bot_tok = st_data.get("tg_token", "").strip()
+    chat_id = str(st_data.get("tg_chat", "")).strip()
+    if not bot_tok or not chat_id:
+        return
+    bg = get_bg_state()
+    try:
+        tg_domain = "api" + ".telegram.org"
+        url = f"https://{tg_domain}/bot{bot_tok}/getUpdates"
+        resp = requests.get(url, params={"offset": bg.get("tg_offset", 0) + 1, "timeout": 2}, timeout=5).json()
+        for upd in resp.get("result", []):
+            bg["tg_offset"] = upd["update_id"]
+            msg = upd.get("message", {})
+            if str(msg.get("chat", {}).get("id", "")) != chat_id:
+                continue
+            txt = msg.get("text", "").strip().lower()
+            if txt == "/status":
+                send_telegram(f"Engine: {'RUNNING' if bg.get('running') else 'STOPPED'} | Trades Today: {bg.get('exec_syms', [])}")
+            elif txt == "/start":
+                bg["running"] = True
+                send_telegram("24/7 Algo Engine STARTED via Telegram.")
+            elif txt == "/stop":
+                bg["running"] = False
+                send_telegram("24/7 Algo Engine STOPPED via Telegram.")
+            elif txt == "/kill":
+                res = emergency_exit_all()
+                send_telegram(f"KILL-SWITCH EXECUTED:\n{res}")
+    except Exception:
+        pass
+
+
+def _background_worker():
+    import scanner
+    bg = get_bg_state()
+    while True:
+        try:
+            _poll_telegram_commands()
+            now_ist = datetime.now(IST)
+            # Reset daily flags at 09:00 AM IST
+            if now_ist.hour == 9 and now_ist.minute == 0:
+                bg["auto_sq_done"] = False
+                bg["exec_syms"] = []
+
+            if bg.get("running"):
+                tok = _active_token()
+                if not tok:
+                    bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] [WAIT] No active Upstox token found.")
+                else:
+                    # Check market hours (09:15 to 15:25 IST on weekdays) or MCX/Forex
+                    check_auto_squareoff()
+                    df = scanner.run_live_scanner(bg.get("params", {}))
+                    if df is not None and not df.empty:
+                        bg["last_scan"] = df
+                        sigs = df[df["Signal"] != "WAIT"]
+                        bg["logs"].insert(
+                            0,
+                            f"[{now_ist.strftime('%H:%M:%S')}] Scanned {len(df)} instruments | Active Signals: {len(sigs)}",
+                        )
+                    else:
+                        bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] Scan returned 0 rows (check market hours/API).")
+        except Exception as e:
+            bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [DAEMON ERR] {e}")
+        time.sleep(45)
+
+
+def start_background_daemon():
+    bg = get_bg_state()
+    if not bg.get("thread_started"):
+        bg["thread_started"] = True
+        t = threading.Thread(target=_background_worker, daemon=True)
+        t.start()
+        bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] Background 24/7 Daemon Initialized.")
