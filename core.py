@@ -455,3 +455,14 @@ def _background_worker():
                             f"[{now_ist.strftime('%H:%M:%S')}] Scanned {len(df)} instruments | Active Signals: {len(sigs)}",
                         )
         except Exception as e:
+            bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [DAEMON ERR] {e}")
+        time.sleep(30)
+
+def start_background_daemon():
+    bg = get_bg_state()
+    if not bg.get("thread_started"):
+        bg["thread_started"] = True
+        t = threading.Thread(target=_background_worker, daemon=True)
+        t.start()
+        bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] Background 24/7 Daemon Initialized.")
+
