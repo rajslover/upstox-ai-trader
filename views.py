@@ -6,140 +6,122 @@ from market_multi import fetch_upstox_profile_and_funds, fetch_heatmap_snapshot
 from tabs_extra import render_extra_tabs
 
 THEME_CONFIGS = {
-    "🟣 Upstox Midnight Pro": {
-        "bg": "radial-gradient(circle at top right, #1D162E 0%, #100E16 60%, #0B0A0F 100%)",
-        "card_bg": "linear-gradient(145deg, rgba(28, 25, 38, 0.92), rgba(20, 18, 28, 0.96))",
-        "ticker_bg": "rgba(24, 20, 34, 0.90)",
-        "tab_bar_bg": "#17141F",
-        "accent": "#7C3AED",
-        "accent_grad": "linear-gradient(135deg, #7C3AED 0%, #5B21B6 100%)",
-        "border": "rgba(139, 92, 246, 0.25)",
-        "text": "#F3F4F6",
-        "muted": "#9CA3AF",
-        "radius": "12px",
+    "☀️ Zerodha Kite Pro": {
+        "bg": "#F4F6F9",
+        "card_bg": "#FFFFFF",
+        "surface": "#FFFFFF",
+        "header_bg": "#FFFFFF",
+        "tab_bar_bg": "#E2E8F0",
+        "accent": "#387ED1",
+        "accent_soft": "rgba(56, 126, 209, 0.12)",
+        "accent_grad": "linear-gradient(135deg, #387ED1 0%, #2563EB 100%)",
+        "border": "#CBD5E1",
+        "text": "#0F172A",
+        "muted": "#475569",
+        "radius": "8px",
         "font": "'Inter', sans-serif",
         "mono": "'JetBrains Mono', monospace",
-        "grid_overlay": "none",
-        "shadow": "0 4px 20px rgba(0, 0, 0, 0.35)",
+        "shadow": "0 2px 6px rgba(15, 23, 42, 0.06)",
+    },
+    "🟣 Upstox Midnight Pro": {
+        "bg": "#110E1B",
+        "card_bg": "#1A1529",
+        "surface": "#161224",
+        "header_bg": "#161224",
+        "tab_bar_bg": "#231C38",
+        "accent": "#8B5CF6",
+        "accent_soft": "rgba(139, 92, 246, 0.20)",
+        "accent_grad": "linear-gradient(135deg, #8B5CF6 0%, #6D28D9 100%)",
+        "border": "#362C54",
+        "text": "#F5F3FF",
+        "muted": "#C4B5FD",
+        "radius": "10px",
+        "font": "'Inter', sans-serif",
+        "mono": "'JetBrains Mono', monospace",
+        "shadow": "0 4px 16px rgba(0, 0, 0, 0.45)",
     },
     "🟧 Bloomberg Terminal": {
         "bg": "#06080C",
-        "card_bg": "#0B0F17",
-        "ticker_bg": "#0D121C",
-        "tab_bar_bg": "#0B0F17",
+        "card_bg": "#0E121B",
+        "surface": "#0B0E16",
+        "header_bg": "#0B0E16",
+        "tab_bar_bg": "#161C29",
         "accent": "#F59E0B",
-        "accent_grad": "linear-gradient(90deg, #D97706 0%, #B45309 100%)",
-        "border": "#1E293B",
+        "accent_soft": "rgba(245, 158, 11, 0.18)",
+        "accent_grad": "linear-gradient(90deg, #F59E0B 0%, #D97706 100%)",
+        "border": "#2A3447",
         "text": "#F8FAFC",
-        "muted": "#94A3B8",
+        "muted": "#FCD34D",
         "radius": "2px",
         "font": "'JetBrains Mono', monospace",
         "mono": "'JetBrains Mono', monospace",
-        "grid_overlay": "none",
         "shadow": "none",
     },
     "🟢 Cyber Matrix HUD": {
-        "bg": "#030B08",
-        "card_bg": "rgba(6, 22, 16, 0.88)",
-        "ticker_bg": "rgba(4, 18, 13, 0.95)",
-        "tab_bar_bg": "#051610",
+        "bg": "#040D0A",
+        "card_bg": "#091E17",
+        "surface": "#061712",
+        "header_bg": "#061712",
+        "tab_bar_bg": "#0D2B21",
         "accent": "#00E68A",
-        "accent_grad": "linear-gradient(135deg, #00C076 0%, #047857 100%)",
-        "border": "rgba(0, 230, 138, 0.32)",
+        "accent_soft": "rgba(0, 230, 138, 0.16)",
+        "accent_grad": "linear-gradient(135deg, #00E68A 0%, #059669 100%)",
+        "border": "#155E44",
         "text": "#ECFDF5",
         "muted": "#6EE7B7",
         "radius": "6px",
         "font": "'JetBrains Mono', monospace",
         "mono": "'JetBrains Mono', monospace",
-        "grid_overlay": "linear-gradient(rgba(0, 230, 138, 0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 230, 138, 0.03) 1px, transparent 1px)",
-        "shadow": "0 0 18px rgba(0, 230, 138, 0.12)",
-    },
-    "☀️ Kite Clean Light": {
-        "bg": "#F1F5F9",
-        "card_bg": "#FFFFFF",
-        "ticker_bg": "#FFFFFF",
-        "tab_bar_bg": "#E2E8F0",
-        "accent": "#2563EB",
-        "accent_grad": "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)",
-        "border": "#CBD5E1",
-        "text": "#0F172A",
-        "muted": "#475569",
-        "radius": "10px",
-        "font": "'Inter', sans-serif",
-        "mono": "'JetBrains Mono', monospace",
-        "grid_overlay": "none",
-        "shadow": "0 2px 10px rgba(15, 23, 42, 0.06)",
+        "shadow": "0 0 14px rgba(0, 230, 138, 0.14)",
     },
 }
 
-
 def _build_theme_css(theme_name: str) -> str:
-    t = THEME_CONFIGS.get(theme_name, THEME_CONFIGS["🟣 Upstox Midnight Pro"])
-    is_light = "Light" in theme_name
-    input_bg = "#FFFFFF" if is_light else "#161923"
-    dropdown_hover = "#E2E8F0" if is_light else "#262B3D"
-    grid_css = f"background-image: {t['grid_overlay']}; background-size: 28px 28px;" if t["grid_overlay"] != "none" else ""
-    active_tab_text = "#030B08" if "Matrix" in theme_name else "#FFFFFF"
+    t = THEME_CONFIGS.get(theme_name, THEME_CONFIGS["☀️ Zerodha Kite Pro"])
+    is_light = "Kite" in theme_name or "Light" in theme_name
+    surface = t["surface"]
+    hover_bg = "#E2E8F0" if is_light else t["tab_bar_bg"]
+    active_txt = "#040D0A" if ("Matrix" in theme_name or "Bloomberg" in theme_name) else "#FFFFFF"
     tag_open = "<" + "style>"
     tag_close = "</" + "style>"
 
     rules = [
-        f"html, body, [class*='css'] {{ font-family: {t['font']} !important; color: {t['text']} !important; }}",
-        f".stApp {{ background: {t['bg']} !important; {grid_css} color: {t['text']} !important; }}",
-        "header[data-testid='stHeader'] { background: rgba(0,0,0,0) !important; z-index: 999 !important; }",
-        ".block-container { padding-top: 3.4rem !important; max-width: 1400px !important; }",
+        f"html, body, .stApp {{ font-family: {t['font']} !important; color: {t['text']} !important; background: {t['bg']} !important; }}",
+        "header[data-testid='stHeader'], div[data-testid='stToolbar'], div[data-testid='stDecoration'] { display: none !important; height: 0px !important; }",
+        ".block-container { padding-top: 0.75rem !important; padding-bottom: 4.5rem !important; max-width: 1420px !important; }",
+        f"p, span, label, h1, h2, h3, h4, .stMarkdown, [data-testid='stWidgetLabel'] * {{ color: {t['text']} !important; }}",
+        f".stCaption, small {{ color: {t['muted']} !important; }}",
         "@keyframes upxMarquee { 0% { transform: translateX(0%); } 100% { transform: translateX(-50%); } }",
-        "@keyframes pulseGlow { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }",
-        f".upx-ticker-wrap {{ display: flex; align-items: center; justify-content: space-between; background: {t['ticker_bg']}; backdrop-filter: blur(10px); border: 1px solid {t['border']}; padding: 8px 12px; margin-bottom: 10px; border-radius: {t['radius']}; box-shadow: {t['shadow']}; gap: 8px; }}",
-        ".upx-marquee-box { flex: 1; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, transparent, black 3%, black 97%, transparent); }",
-        f".upx-marquee-track {{ display: inline-flex; gap: 24px; animation: upxMarquee 26s linear infinite; font-family: {t['mono']}; font-size: 12px; }}",
-        f".upx-corner-box {{ display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-family: {t['mono']}; font-size: 11px; background: {t['tab_bar_bg']}; padding: 4px 8px; border-radius: {t['radius']}; border: 1px solid {t['border']}; }}",
-        f".upx-section-title {{ font-size: 16px; font-weight: 800; color: {t['text']} !important; margin: 6px 0 12px 0; padding-bottom: 6px; border-bottom: 2px solid {t['accent']}; }}",
-        ".upx-pill-green { background: rgba(16, 185, 129, 0.2); color: #10B981 !important; border: 1px solid #10B981; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 800; animation: pulseGlow 2s infinite; }",
-        f".upx-pill-purple {{ background: rgba(124, 58, 237, 0.2); color: {t['accent']} !important; border: 1px solid {t['accent']}; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 800; }}",
-        f"div[data-testid='stMetric'] {{ background: {t['card_bg']} !important; border: 1px solid {t['border']} !important; border-left: 4px solid {t['accent']} !important; border-radius: {t['radius']} !important; padding: 12px 14px !important; box-shadow: {t['shadow']} !important; }}",
-        f"div[data-testid='stMetricLabel'], div[data-testid='stMetricLabel'] p {{ color: {t['muted']} !important; font-weight: 700 !important; opacity: 1 !important; }}",
-        f"div[data-testid='stMetricValue'], div[data-testid='stMetricValue'] div {{ font-family: {t['mono']} !important; color: {t['text']} !important; font-size: 1.3rem !important; }}",
+        f".qx-shell {{ background: {t['header_bg']} !important; border: 1px solid {t['border']} !important; border-top: 3px solid {t['accent']} !important; border-radius: {t['radius']}; padding: 10px 14px; margin-bottom: 10px; box-shadow: {t['shadow']}; }}",
+        ".qx-top-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid " + t["border"] + "; }",
+        f".qx-brand {{ font-size: 16px; font-weight: 800; letter-spacing: 0.4px; color: {t['text']} !important; display: flex; align-items: center; gap: 8px; }}",
+        f".qx-badge {{ background: {t['accent_soft']} !important; color: {t['accent']} !important; border: 1px solid {t['accent']} !important; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 800; font-family: {t['mono']}; }}",
+        ".qx-marquee-wrap { overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, transparent, black 3%, black 97%, transparent); }",
+        f".qx-marquee-track {{ display: inline-flex; gap: 26px; animation: upxMarquee 26s linear infinite; font-family: {t['mono']}; font-size: 12px; }}",
+        f".qx-sec-hdr {{ font-size: 15.5px; font-weight: 800; color: {t['text']} !important; margin: 4px 0 12px 0; padding: 6px 10px; background: {t['accent_soft']}; border-left: 4px solid {t['accent']}; border-radius: {t['radius']}; }}",
+        f"[data-testid='stMetric'] {{ background: {t['card_bg']} !important; border: 1px solid {t['border']} !important; border-top: 3px solid {t['accent']} !important; border-radius: {t['radius']} !important; padding: 12px 14px !important; box-shadow: {t['shadow']} !important; }}",
+        f"[data-testid='stMetricLabel'] * {{ color: {t['muted']} !important; font-weight: 700 !important; font-size: 11.5px !important; }}",
+        f"[data-testid='stMetricValue'] * {{ font-family: {t['mono']} !important; color: {t['text']} !important; font-size: 1.32rem !important; }}",
+        f"[data-testid='stMetricDelta'] * {{ color: {t['accent']} !important; font-weight: 700 !important; }}",
         f".stTabs [data-baseweb='tab-list'] {{ gap: 6px; background: {t['tab_bar_bg']} !important; padding: 6px; border-radius: {t['radius']}; border: 1px solid {t['border']}; overflow-x: auto; }}",
-        f".stTabs [data-baseweb='tab'] {{ background: transparent !important; color: {t['text']} !important; opacity: 0.78; border-radius: {t['radius']}; font-weight: 700; font-size: 12.5px; padding: 7px 12px; }}",
-        f".stTabs [aria-selected='true'] {{ background: {t['accent_grad']} !important; color: {active_tab_text} !important; opacity: 1 !important; }}",
-        f".stTabs [aria-selected='true'] p {{ color: {active_tab_text} !important; }}",
-        f"div[data-baseweb='select'] > div, div[data-baseweb='select'] > div > div, div[data-baseweb='input'] > div, div[data-baseweb='base-input'] {{ background-color: {input_bg} !important; border-color: {t['border']} !important; border-radius: {t['radius']} !important; color: {t['text']} !important; }}",
-        f"div[data-baseweb='select'] span, div[data-baseweb='select'] input, div[data-baseweb='select'] svg {{ color: {t['text']} !important; fill: {t['text']} !important; }}",
-        f"ul[role='listbox'], ul[role='listbox'] li {{ background-color: {input_bg} !important; color: {t['text']} !important; }}",
-        f"ul[role='listbox'] li:hover {{ background-color: {dropdown_hover} !important; }}",
-        f"div.stButton > button {{ border-radius: {t['radius']} !important; border: 1px solid {t['border']} !important; background-color: {input_bg} !important; color: {t['text']} !important; font-weight: 700 !important; }}",
-        f"div.stButton > button[kind='primary'] {{ background: {t['accent_grad']} !important; border: none !important; color: {active_tab_text} !important; }}",
+        f".stTabs [data-baseweb='tab'] {{ background: transparent !important; border-radius: {t['radius']}; padding: 7px 12px; }}",
+        f".stTabs [data-baseweb='tab'] * {{ color: {t['text']} !important; font-weight: 700 !important; font-size: 12.5px !important; }}",
+        f".stTabs [aria-selected='true'] {{ background: {t['accent_grad']} !important; }}",
+        f".stTabs [aria-selected='true'] * {{ color: {active_txt} !important; }}",
+        f"[data-baseweb='select'] > div, [data-baseweb='input'] > div, [data-baseweb='base-input'] {{ background-color: {surface} !important; border: 1px solid {t['border']} !important; border-radius: {t['radius']} !important; color: {t['text']} !important; }}",
+        f"[data-baseweb='select'] span, [data-baseweb='select'] input, [data-baseweb='select'] svg, [data-baseweb='input'] input {{ color: {t['text']} !important; fill: {t['text']} !important; -webkit-text-fill-color: {t['text']} !important; }}",
+        f"[data-baseweb='tag'] {{ background-color: {t['accent_soft']} !important; border: 1px solid {t['accent']} !important; }}",
+        f"[data-baseweb='tag'] * {{ color: {t['text']} !important; }}",
+        f"[data-baseweb='popover'], [data-baseweb='popover'] > div, ul[role='listbox'], ul[role='listbox'] li {{ background-color: {surface} !important; color: {t['text']} !important; }}",
+        f"ul[role='listbox'] li:hover {{ background-color: {hover_bg} !important; }}",
+        f"[data-testid='stExpander'] {{ background-color: {t['card_bg']} !important; border: 1px solid {t['border']} !important; border-radius: {t['radius']} !important; }}",
+        f"[data-testid='stDataFrame'] {{ background-color: {t['card_bg']} !important; border: 1px solid {t['border']} !important; border-radius: {t['radius']} !important; }}",
+        f".stButton > button {{ border-radius: {t['radius']} !important; border: 1px solid {t['border']} !important; background: {surface} !important; }}",
+        f".stButton > button * {{ color: {t['text']} !important; font-weight: 700 !important; }}",
+        f".stButton > button[kind='primary'] {{ background: {t['accent_grad']} !important; border: none !important; }}",
+        f".stButton > button[kind='primary'] * {{ color: {active_txt} !important; }}",
     ]
     return tag_open + "".join(rules) + tag_close
-
-    rules = [
-        f"html, body, [class*='css'] {{ font-family: {t['font']} !important; color: {t['text']} !important; }}",
-        f".stApp {{ background: {t['bg']} !important; {grid_css} color: {t['text']} !important; }}",
-        "header[data-testid='stHeader'] { background: transparent !important; }",
-        ".block-container { padding-top: 1.5rem !important; max-width: 1400px !important; }",
-        "@keyframes upxMarquee { 0% { transform: translateX(0%); } 100% { transform: translateX(-50%); } }",
-        "@keyframes pulseGlow { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }",
-        f".upx-ticker-wrap {{ display: flex; align-items: center; justify-content: space-between; background: {t['ticker_bg']}; backdrop-filter: blur(10px); border: 1px solid {t['border']}; padding: 8px 14px; margin-bottom: 12px; border-radius: {t['radius']}; box-shadow: {t['shadow']}; gap: 10px; }}",
-        ".upx-marquee-box { flex: 1; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, transparent, black 3%, black 97%, transparent); }",
-        f".upx-marquee-track {{ display: inline-flex; gap: 28px; animation: upxMarquee 26s linear infinite; font-family: {t['mono']}; font-size: 12px; }}",
-        ".upx-marquee-track:hover { animation-play-state: paused; }",
-        f".upx-corner-box {{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; font-family: {t['mono']}; font-size: 11.5px; background: {t['tab_bar_bg']}; padding: 5px 10px; border-radius: {t['radius']}; border: 1px solid {t['border']}; }}",
-        f".upx-section-title {{ font-size: 17px; font-weight: 800; letter-spacing: 0.3px; color: {t['text']}; margin: 4px 0 14px 0; padding-bottom: 8px; border-bottom: 2px solid {t['accent']}; }}",
-        ".upx-pill-green { background: rgba(16, 185, 129, 0.18); color: #10B981; border: 1px solid #10B981; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; animation: pulseGlow 2s infinite; }",
-        f".upx-pill-purple {{ background: rgba(124, 58, 237, 0.18); color: {t['accent']}; border: 1px solid {t['accent']}; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; }}",
-        f"div[data-testid='stMetric'] {{ background: {t['card_bg']} !important; border: 1px solid {t['border']} !important; border-left: 4px solid {t['accent']} !important; border-radius: {t['radius']} !important; padding: 13px 15px !important; box-shadow: {t['shadow']} !important; }}",
-        f"div[data-testid='stMetricLabel'] {{ color: {t['muted']} !important; font-weight: 600 !important; }}",
-        f"div[data-testid='stMetricValue'] {{ font-family: {t['mono']} !important; color: {t['text']} !important; font-size: 1.32rem !important; }}",
-        f".stTabs [data-baseweb='tab-list'] {{ gap: 6px; background: {t['tab_bar_bg']}; padding: 6px; border-radius: {t['radius']}; border: 1px solid {t['border']}; overflow-x: auto; }}",
-        f".stTabs [data-baseweb='tab'] {{ background: transparent; color: {t['muted']}; border-radius: {t['radius']}; font-weight: 700; font-size: 12.5px; padding: 7px 13px; transition: all 0.2s ease; }}",
-        f".stTabs [aria-selected='true'] {{ background: {t['accent_grad']} !important; color: {active_tab_text} !important; box-shadow: {t['shadow']}; }}",
-        f"div[data-baseweb='select'] > div, div[data-baseweb='input'] > div {{ background-color: {input_bg} !important; border-color: {t['border']} !important; border-radius: {t['radius']} !important; color: {t['text']} !important; }}",
-        f"div.stButton > button {{ border-radius: {t['radius']} !important; border: 1px solid {t['border']} !important; font-weight: 700 !important; }}",
-        f"div.stButton > button[kind='primary'] {{ background: {t['accent_grad']} !important; border: none !important; color: {active_tab_text} !important; }}",
-    ]
-    return tag_open + "".join(rules) + tag_close
-
 
 def _sync_bg_credentials(token: str = "", tg_token: str = "", tg_chat: str = ""):
     if hasattr(core, "get_bg_state"):
@@ -151,9 +133,8 @@ def _sync_bg_credentials(token: str = "", tg_token: str = "", tg_chat: str = "")
         if tg_chat:
             bg["tg_chat"] = tg_chat
 
-
-def _render_top_bar(funds: dict, theme_name: str):
-    t = THEME_CONFIGS.get(theme_name, THEME_CONFIGS["🟣 Upstox Midnight Pro"])
+def _render_terminal_header(funds: dict, theme_name: str, engine_running: bool):
+    t = THEME_CONFIGS.get(theme_name, THEME_CONFIGS["☀️ Zerodha Kite Pro"])
     tickers = fetch_heatmap_snapshot(
         [
             ("SENSEX", "^BSESN"),
@@ -165,26 +146,21 @@ def _render_top_bar(funds: dict, theme_name: str):
             ("USD/INR", "INR=X"),
         ]
     )
-    single_run = "".join(
+    run_html = "".join(
         f'<span><span style="color:{t["muted"]};">{item["name"]}</span> '
         f'<b style="color:{t["text"]};">{item["ltp"]:,.2f}</b> '
         f'<span style="color:{"#10B981" if item["pct"] >= 0 else "#EF4444"};font-weight:700;">({item["pct"]:+.2f}%)</span></span>'
         for item in tickers
     )
-    badge = (
-        '<span class="upx-pill-green">● LIVE</span>'
-        if funds.get("connected")
-        else '<span class="upx-pill-purple">● PRO</span>'
-    )
-    bar = (
-        f'<div class="upx-ticker-wrap"><div class="upx-marquee-box">'
-        f'<div class="upx-marquee-track">{single_run + single_run}</div></div>'
-        f'<div class="upx-corner-box"><span style="color:{t["muted"]};">Margin:</span>'
-        f'<b style="color:{t["text"]};">₹{funds.get("available_margin", 0.0):,.0f}</b>{badge}</div></div>'
-    )
-    st.markdown(bar, unsafe_allow_html=True)
+    conn_txt = "● API LIVE" if funds.get("connected") else "● STANDBY"
+    eng_txt = "⚡ ALGO ON" if engine_running else "⏸ ALGO OFF"
+    html = (
+        f'<div class="qx-shell">'
+        f'<div class="qx-top-row">'
+        f'<div class="qx-brand">QUANTX PRO <span class="qx-badge">{conn_txt}</span> <span class="qx-badge">{eng_txt}</span></div>'
+        f'<div style="display:flex;gap:8px;align-items:center;font-family:{t["mono"]};font-size:12px;">'
 def _render_algo_tab():
-    st.markdown('<div class="upx-section-title">🤖 24/7 Autonomous Multi-Segment Algo Engine</div>', unsafe_allow_html=True)
+    st.markdown('<div class="qx-sec-hdr">🤖 24/7 Autonomous Multi-Segment Algo Engine</div>', unsafe_allow_html=True)
     if hasattr(core, "start_background_daemon"):
         core.start_background_daemon()
     bg = (
@@ -278,9 +254,8 @@ def _render_algo_tab():
     if bg.get("last_scan") is not None and not bg["last_scan"].empty:
         st.dataframe(bg["last_scan"], use_container_width=True, hide_index=True)
 
-
 def _render_token_tab(funds: dict):
-    st.markdown('<div class="upx-section-title">🔑 Token & Alerts (Upstox OAuth + Telegram)</div>', unsafe_allow_html=True)
+    st.markdown('<div class="qx-sec-hdr">🔑 Token & Alerts (Upstox OAuth + Telegram)</div>', unsafe_allow_html=True)
     saved = core.load_state() if hasattr(core, "load_state") else {}
     st.info(f"👤 {funds.get('user_name', 'TRADER')} | Available Margin: ₹{funds.get('available_margin', 0.0):,.2f}")
     api_key = st.text_input("API Key", value=saved.get("api_key", ""), type="password", key="upx_api_key")
@@ -342,7 +317,6 @@ def _render_token_tab(funds: dict):
             core.send_telegram("QuantX Pro Connected!")
         st.success("Saved!")
 
-
 def render():
     saved = core.load_state() if hasattr(core, "load_state") else {}
     if not st.session_state.get("tok") and saved.get("token"):
@@ -353,51 +327,49 @@ def render():
         tg_chat=saved.get("tg_chat", ""),
     )
 
+    bg = core.get_bg_state() if hasattr(core, "get_bg_state") else {}
     theme_keys = list(THEME_CONFIGS.keys())
     saved_theme = st.session_state.get("ui_theme") or saved.get("ui_theme") or theme_keys[0]
     if saved_theme not in theme_keys:
         saved_theme = theme_keys[0]
 
-    top_l, top_r = st.columns([4.2, 1.3])
-    with top_r:
+    funds = fetch_upstox_profile_and_funds(st.session_state.get("tok", ""))
+    st.session_state["upx_funds"] = funds
+
+    st.markdown(_build_theme_css(saved_theme), unsafe_allow_html=True)
+    _render_terminal_header(funds, saved_theme, bool(bg.get("running")))
+
+    ctrl_l, ctrl_r = st.columns(2)
+    with ctrl_l:
         selected_theme = st.selectbox(
-            "🎨 Theme",
+            "🎨 Color & Terminal Theme",
             theme_keys,
             index=theme_keys.index(saved_theme),
             key="ui_theme_selector",
             label_visibility="collapsed",
         )
-        if selected_theme != st.session_state.get("ui_theme"):
-            st.session_state["ui_theme"] = selected_theme
-            if hasattr(core, "save_state"):
-                try:
-                    core.save_state(ui_theme=selected_theme)
-                except Exception:
-                    pass
+    with ctrl_r:
+        nav_mode = st.selectbox(
+            "📐 Navigation View",
+            ["📑 Top Tab Bar", "🧭 Dropdown Menu View"],
+            index=0,
+            key="ui_nav_mode",
+            label_visibility="collapsed",
+        )
 
-    st.markdown(_build_theme_css(selected_theme), unsafe_allow_html=True)
+    if selected_theme != st.session_state.get("ui_theme"):
+        st.session_state["ui_theme"] = selected_theme
+        if hasattr(core, "save_state"):
+            try:
+                core.save_state(ui_theme=selected_theme)
+            except Exception:
+                pass
+        st.rerun()
 
-    funds = fetch_upstox_profile_and_funds(st.session_state.get("tok", ""))
-    st.session_state["upx_funds"] = funds
-    with top_l:
-        _render_top_bar(funds, selected_theme)
-
-    tab_algo, tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs, tab_tok = st.tabs(
-        [
-            "🤖 Algo Engine",
-            "📈 Pro Charts & AI",
-            "🟩 Heatmaps & Views",
-            "💼 Portfolio & P&L",
-            "⛓️ Option Chain",
-            "🔬 AI Research",
-            "🧪 Backtester",
-            "📜 Audit Logs",
-            "🔑 Token & Alerts",
-        ]
-    )
-    with tab_algo:
-        _render_algo_tab()
-    with tab_tok:
-        _render_token_tab(funds)
-    render_extra_tabs(tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs)
-
+    tab_names = [
+        "🤖 Algo Engine",
+        "📈 Pro Charts & AI",
+        "🟩 Heatmaps & Views",
+        "💼 Portfolio & P&L",
+        "⛓️ Option Chain",
+        "🔬 AI Research",
