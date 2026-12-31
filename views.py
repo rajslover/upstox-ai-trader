@@ -79,34 +79,35 @@ def _build_theme_css(theme_name: str) -> str:
     input_bg = "#FFFFFF" if is_light else "rgba(17, 20, 30, 0.85)"
     grid_css = f"background-image: {t['grid_overlay']}; background-size: 28px 28px;" if t["grid_overlay"] != "none" else ""
     active_tab_text = "#030B08" if "Matrix" in theme_name else "#FFFFFF"
+    tag_open = "<" + "style>"
+    tag_close = "</" + "style>"
 
-    return (
-        "<style>"
-        f"html, body, [class*='css'] {{ font-family: {t['font']} !important; color: {t['text']} !important; }}"
-        f".stApp {{ background: {t['bg']} !important; {grid_css} color: {t['text']} !important; }}"
-        "header[data-testid='stHeader'] { background: transparent !important; }"
-        ".block-container { padding-top: 1.5rem !important; max-width: 1400px !important; }"
-        "@keyframes upxMarquee { 0% { transform: translateX(0%); } 100% { transform: translateX(-50%); } }"
-        "@keyframes pulseGlow { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }"
-        f".upx-ticker-wrap {{ display: flex; align-items: center; justify-content: space-between; background: {t['ticker_bg']}; backdrop-filter: blur(10px); border: 1px solid {t['border']}; padding: 8px 14px; margin-bottom: 12px; border-radius: {t['radius']}; box-shadow: {t['shadow']}; gap: 10px; }}"
-        ".upx-marquee-box { flex: 1; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, transparent, black 3%, black 97%, transparent); }"
-        f".upx-marquee-track {{ display: inline-flex; gap: 28px; animation: upxMarquee 26s linear infinite; font-family: {t['mono']}; font-size: 12px; }}"
-        ".upx-marquee-track:hover { animation-play-state: paused; }"
-        f".upx-corner-box {{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; font-family: {t['mono']}; font-size: 11.5px; background: {t['tab_bar_bg']}; padding: 5px 10px; border-radius: {t['radius']}; border: 1px solid {t['border']}; }}"
-        f".upx-section-title {{ font-size: 17px; font-weight: 800; letter-spacing: 0.3px; color: {t['text']}; margin: 4px 0 14px 0; padding-bottom: 8px; border-bottom: 2px solid {t['accent']}; }}"
-        ".upx-pill-green { background: rgba(16, 185, 129, 0.18); color: #10B981; border: 1px solid #10B981; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; animation: pulseGlow 2s infinite; }"
-        f".upx-pill-purple {{ background: rgba(124, 58, 237, 0.18); color: {t['accent']}; border: 1px solid {t['accent']}; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; }}"
-        f"div[data-testid='stMetric'] {{ background: {t['card_bg']} !important; border: 1px solid {t['border']} !important; border-left: 4px solid {t['accent']} !important; border-radius: {t['radius']} !important; padding: 13px 15px !important; box-shadow: {t['shadow']} !important; }}"
-        f"div[data-testid='stMetricLabel'] {{ color: {t['muted']} !important; font-weight: 600 !important; }}"
-        f"div[data-testid='stMetricValue'] {{ font-family: {t['mono']} !important; color: {t['text']} !important; font-size: 1.32rem !important; }}"
-        f".stTabs [data-baseweb='tab-list'] {{ gap: 6px; background: {t['tab_bar_bg']}; padding: 6px; border-radius: {t['radius']}; border: 1px solid {t['border']}; overflow-x: auto; }}"
-        f".stTabs [data-baseweb='tab'] {{ background: transparent; color: {t['muted']}; border-radius: {t['radius']}; font-weight: 700; font-size: 12.5px; padding: 7px 13px; transition: all 0.2s ease; }}"
-        f".stTabs [aria-selected='true'] {{ background: {t['accent_grad']} !important; color: {active_tab_text} !important; box-shadow: {t['shadow']}; }}"
-        f"div[data-baseweb='select'] > div, div[data-baseweb='input'] > div {{ background-color: {input_bg} !important; border-color: {t['border']} !important; border-radius: {t['radius']} !important; color: {t['text']} !important; }}"
-        f"div.stButton > button {{ border-radius: {t['radius']} !important; border: 1px solid {t['border']} !important; font-weight: 700 !important; }}"
-        f"div.stButton > button[kind='primary'] {{ background: {t['accent_grad']} !important; border: none !important; color: {active_tab_text} !important; }}"
-        "</style>"
-    )
+    rules = [
+        f"html, body, [class*='css'] {{ font-family: {t['font']} !important; color: {t['text']} !important; }}",
+        f".stApp {{ background: {t['bg']} !important; {grid_css} color: {t['text']} !important; }}",
+        "header[data-testid='stHeader'] { background: transparent !important; }",
+        ".block-container { padding-top: 1.5rem !important; max-width: 1400px !important; }",
+        "@keyframes upxMarquee { 0% { transform: translateX(0%); } 100% { transform: translateX(-50%); } }",
+        "@keyframes pulseGlow { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }",
+        f".upx-ticker-wrap {{ display: flex; align-items: center; justify-content: space-between; background: {t['ticker_bg']}; backdrop-filter: blur(10px); border: 1px solid {t['border']}; padding: 8px 14px; margin-bottom: 12px; border-radius: {t['radius']}; box-shadow: {t['shadow']}; gap: 10px; }}",
+        ".upx-marquee-box { flex: 1; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, transparent, black 3%, black 97%, transparent); }",
+        f".upx-marquee-track {{ display: inline-flex; gap: 28px; animation: upxMarquee 26s linear infinite; font-family: {t['mono']}; font-size: 12px; }}",
+        ".upx-marquee-track:hover { animation-play-state: paused; }",
+        f".upx-corner-box {{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; font-family: {t['mono']}; font-size: 11.5px; background: {t['tab_bar_bg']}; padding: 5px 10px; border-radius: {t['radius']}; border: 1px solid {t['border']}; }}",
+        f".upx-section-title {{ font-size: 17px; font-weight: 800; letter-spacing: 0.3px; color: {t['text']}; margin: 4px 0 14px 0; padding-bottom: 8px; border-bottom: 2px solid {t['accent']}; }}",
+        ".upx-pill-green { background: rgba(16, 185, 129, 0.18); color: #10B981; border: 1px solid #10B981; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; animation: pulseGlow 2s infinite; }",
+        f".upx-pill-purple {{ background: rgba(124, 58, 237, 0.18); color: {t['accent']}; border: 1px solid {t['accent']}; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; }}",
+        f"div[data-testid='stMetric'] {{ background: {t['card_bg']} !important; border: 1px solid {t['border']} !important; border-left: 4px solid {t['accent']} !important; border-radius: {t['radius']} !important; padding: 13px 15px !important; box-shadow: {t['shadow']} !important; }}",
+        f"div[data-testid='stMetricLabel'] {{ color: {t['muted']} !important; font-weight: 600 !important; }}",
+        f"div[data-testid='stMetricValue'] {{ font-family: {t['mono']} !important; color: {t['text']} !important; font-size: 1.32rem !important; }}",
+        f".stTabs [data-baseweb='tab-list'] {{ gap: 6px; background: {t['tab_bar_bg']}; padding: 6px; border-radius: {t['radius']}; border: 1px solid {t['border']}; overflow-x: auto; }}",
+        f".stTabs [data-baseweb='tab'] {{ background: transparent; color: {t['muted']}; border-radius: {t['radius']}; font-weight: 700; font-size: 12.5px; padding: 7px 13px; transition: all 0.2s ease; }}",
+        f".stTabs [aria-selected='true'] {{ background: {t['accent_grad']} !important; color: {active_tab_text} !important; box-shadow: {t['shadow']}; }}",
+        f"div[data-baseweb='select'] > div, div[data-baseweb='input'] > div {{ background-color: {input_bg} !important; border-color: {t['border']} !important; border-radius: {t['radius']} !important; color: {t['text']} !important; }}",
+        f"div.stButton > button {{ border-radius: {t['radius']} !important; border: 1px solid {t['border']} !important; font-weight: 700 !important; }}",
+        f"div.stButton > button[kind='primary'] {{ background: {t['accent_grad']} !important; border: none !important; color: {active_tab_text} !important; }}",
+    ]
+    return tag_open + "".join(rules) + tag_close
 
 
 def _sync_bg_credentials(token: str = "", tg_token: str = "", tg_chat: str = ""):
@@ -182,5 +183,3 @@ def _render_algo_tab():
     strat_idx = strategies.index(saved_strat) if saved_strat in strategies else 0
 
     col_a, col_b = st.columns(2)
-    with col_a:
-        strategy = st.selectbox("Strategy", strategies, index=strat_idx, key="algo_strategy")
