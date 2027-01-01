@@ -409,7 +409,7 @@ def _fetch_option_ltp(inst_key: str) -> float:
     return 0.0
 
 def _execute_orb_signal(sig: dict):
-    """Selects ATM CE/PE option, places proxy bracket order, and registers spot SL/1:2 target."""
+    """Selects ATM CE/PE option, enforces global max_trades limit, and places proxy bracket order."""
     bg = get_bg_state()
     params = bg.get("params", {})
     mode = params.get("mode", "Paper Trading (Safe)")
@@ -418,7 +418,17 @@ def _execute_orb_signal(sig: dict):
     spot_ltp = sig["spot_ltp"]
     sym_tag = f"ORB_{idx_name}_{opt_type}"
 
-    if sym_tag in bg.setdefault("exec_syms", []):
+    exec_list = bg.setdefault("exec_syms", [])
+    max_trades = int(params.get("max_trades", 1))
+
+    if len(exec_list) >= max_trades:
+        bg["logs"].insert(
+            0,
+            f"[{datetime.now(IST).strftime('%H:%M:%S')}] [ORB SKIP] Max daily trades ({max_trades}) already reached: {exec_list}",
+        )
+        return
+
+    if sym_tag in exec_list:
         return
 
     opt_contract = get_opt(idx_name, spot_ltp, opt_type)
@@ -452,7 +462,7 @@ def _execute_orb_signal(sig: dict):
         tgt_price=opt_tgt,
         tag="QX_ORB",
     )
-    bg["exec_syms"].append(sym_tag)
+    exec_list.append(sym_tag)
     bg["logs"].insert(0, f"[ORB 9:30] {log_msg} | Spot SL:{sig['spot_sl']} | Spot Tgt:{sig['spot_target']}")
 
     bg.setdefault("orb_active_legs", {})[sym_tag] = {
@@ -531,7 +541,8 @@ def _poll_telegram_commands():
                 continue
             txt = msg.get("text", "").strip().lower()
             if txt == "/status":
-                send_telegram(f"Engine: {'RUNNING' if bg.get('running') else 'STOPPED'} | Trades Today: {bg.get('exec_syms') or []}")
+                mode_lbl = bg.get("params", {}).get("orb_engine_mode", "Both (9:30 ORB + Main Scanner)")
+                send_telegram(f"Engine: {'RUNNING' if bg.get('running') else 'STOPPED'} | Mode: {mode_lbl} | Trades Today: {bg.get('exec_syms') or []}")
             elif txt == "/start":
                 bg["running"] = True
                 send_telegram("24/7 Algo Engine STARTED via Telegram.")
@@ -567,19 +578,31 @@ def _background_worker():
                     manage_trailing_sl_and_peak_exit()
                     _manage_orb_spot_exits(orb_engine)
 
-                    for idx_name in ("NIFTY", "BANKNIFTY"):
-                        orb_sig = orb_engine.check_breakout_signal(index_name=idx_name)
-                        if orb_sig.get("status") == "EXECUTE":
-                            _execute_orb_signal(orb_sig)
+                    params = bg.get("params", {})
+                    engine_mode = params.get("orb_engine_mode", "Both (9:30 ORB + Main Scanner)")
+                    max_trades = int(params.get("max_trades", 1))
+                    exec_count = len(bg.get("exec_syms") or [])
 
-                    df = scanner.run_live_scanner(bg.get("params", {}))
-                    if df is not None and not df.empty:
-                        bg["last_scan"] = df
-                        sigs = df[df["Signal"] != "WAIT"]
-                        bg["logs"].insert(
-                            0,
-                            f"[{now_ist.strftime('%H:%M:%S')}] Scanned {len(df)} instruments | Active Signals: {len(sigs)}",
-                        )
+                    # 1. Run 9:30 AM Breadth + 15m ORB Engine if enabled and under max_trades limit
+                    if engine_mode in ("Both (9:30 ORB + Main Scanner)", "Only 9:30 AM Breadth + 15m ORB"):
+                        if exec_count < max_trades:
+                            for idx_name in ("NIFTY", "BANKNIFTY"):
+                                if len(bg.get("exec_syms") or []) >= max_trades:
+                                    break
+                                orb_sig = orb_engine.check_breakout_signal(index_name=idx_name)
+                                if orb_sig.get("status") == "EXECUTE":
+                                    _execute_orb_signal(orb_sig)
+
+                    # 2. Run Main Scanner (Triple-Lock / RSI-2) if enabled
+                    if engine_mode in ("Both (9:30 ORB + Main Scanner)", "Only Main Scanner (Triple-Lock / RSI-2)"):
+                        df = scanner.run_live_scanner(params)
+                        if df is not None and not df.empty:
+                            bg["last_scan"] = df
+                            sigs = df[df["Signal"] != "WAIT"]
+                            bg["logs"].insert(
+                                0,
+                                f"[{now_ist.strftime('%H:%M:%S')}] Scanned {len(df)} instruments | Active Signals: {len(sigs)}",
+                            )
         except Exception as e:
             bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [DAEMON ERR] {e}")
         time.sleep(30)
@@ -591,4 +614,3 @@ def start_background_daemon():
         t = threading.Thread(target=_background_worker, daemon=True)
         t.start()
         bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] Background 24/7 Daemon Initialized.")
-
