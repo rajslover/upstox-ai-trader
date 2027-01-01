@@ -77,11 +77,6 @@ BANK_NIFTY_KEYS: List[str] = [
 ]
 
 class BreadthORBEngine:
-    """
-    QuantX Pro के लिए थ्रेड-सेफ सिग्नल इंजन जो Upstox v2 API के माध्यम से
-    9:30 AM मार्केट ब्रेथ + 15-मिनट ORB रणनीति को ऑटोमेट करता है।
-    """
-
     def __init__(
         self,
         get_bg_state: Callable[[], Dict[str, Any]],
@@ -184,7 +179,7 @@ class BreadthORBEngine:
         access_token: str,
         proxies: Dict[str, str],
         index_key: str,
-    ) -> Dict[str, float]:
+    ) -> Dict[str, Any]:
         api_host = "api" + ".upstox.com"
         encoded_key = index_key.replace("|", "%7C").replace(" ", "%20")
         url_intra = f"https://{api_host}/v2/historical-candle/intraday/{encoded_key}/1minute"
@@ -199,7 +194,6 @@ class BreadthORBEngine:
         if resp.status_code == 200 and resp.text.strip():
             candles = resp.json().get("data", {}).get("candles", [])
 
-        # यदि ऑफ-मार्केट होने के कारण intraday खाली है, तो पिछले ट्रेडिंग दिन का historical डेटा लाएं
         if not candles:
             to_date = datetime.now(IST).strftime("%Y-%m-%d")
             from_date = (datetime.now(IST) - timedelta(days=5)).strftime("%Y-%m-%d")
@@ -216,7 +210,6 @@ class BreadthORBEngine:
         if not candles:
             raise ValueError(f"{index_key} के लिए 1-मिनट कैंडल डेटा उपलब्ध नहीं है।")
 
-        # सबसे ताज़ा ट्रेडिंग तारीख की 09:15 से 09:29 IST कैंडल्स चुनें
         latest_ts = datetime.fromisoformat(candles[0][0]).astimezone(IST)
         target_date = latest_ts.date()
 
@@ -282,3 +275,12 @@ class BreadthORBEngine:
         proxies = ctx["proxies"]
 
         if not access_token:
+            return {"status": "ERROR", "reason": "get_bg_state() में access_token नहीं मिला।"}
+
+        if index_name.upper() == "BANKNIFTY":
+            index_key = "NSE_INDEX|Nifty Bank"
+            constituents = BANK_NIFTY_KEYS
+        else:
+            index_key = "NSE_INDEX|Nifty 50"
+            constituents = NIFTY_50_KEYS
+
