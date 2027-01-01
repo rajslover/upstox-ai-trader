@@ -287,3 +287,223 @@ def emergency_exit_all():
     bg["orb_active_legs"] = {}
     send_telegram("KILL-SWITCH:\n" + ("\n".join(actions) if actions else "No active positions."))
     return actions
+
+def _check_5m_rsi_peak_reversal(ikey: str) -> tuple:
+    """Checks 5-minute intraday candles for RSI > 80 overbought hook-down reversal."""
+    try:
+        import pandas as pd
+        hist_api = upstox_client.HistoryApi(get_api_client())
+        resp = hist_api.get_intra_day_candle_data(instrument_key=ikey, interval="1minute", api_version="2.0")
+        candles = getattr(getattr(resp, "data", None), "candles", None) or []
+        if len(candles) < 80:
+            return False, 0.0
+        df = pd.DataFrame(candles, columns=["ts", "o", "h", "l", "c", "v", "oi"]).iloc[::-1].reset_index(drop=True)
+        closes_5m = df["c"].iloc[::5].reset_index(drop=True)
+        if len(closes_5m) < 16:
+            return False, 0.0
+        delta = closes_5m.diff()
+        gain = delta.where(delta > 0, 0.0).rolling(14).mean()
+        loss = (-delta.where(delta < 0, 0.0)).rolling(14).mean()
+        rsi = 100 - (100 / (1 + (gain / loss.replace(0, float("nan")))))
+        curr_rsi = float(rsi.iloc[-1])
+        prev_rsi = float(rsi.iloc[-2])
+        if prev_rsi >= 80.0 and curr_rsi < prev_rsi:
+            return True, round(curr_rsi, 1)
+        return False, round(curr_rsi, 1)
+    except Exception:
+        return False, 0.0
+
+def manage_trailing_sl_and_peak_exit():
+    """Trails SL upward to lock maximum profit and exits at peak on 5m RSI > 80 reversal."""
+    bg = get_bg_state()
+    if not bg.get("running") or not str(bg.get("params", {}).get("mode", "")).startswith("Live"):
+        return
+    api_host = "api" + ".upstox.com"
+    hdrs = _upstox_headers()
+    trail_gap_pct = float(bg.get("params", {}).get("sl_pct", 1.5)) / 100.0
+    peaks = bg.setdefault("peak_prices", {})
+
+    try:
+        pos_resp = requests.get(f"https://{api_host}/v2/portfolio/short-term-positions", headers=hdrs, proxies=PROXIES, timeout=10).json()
+        positions = [p for p in (pos_resp.get("data") or []) if int(p.get("quantity", 0)) > 0]
+        if not positions:
+            return
+
+        book_resp = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json()
+        open_sl_orders = [
+            o for o in (book_resp.get("data") or [])
+            if o.get("status") in ("trigger pending", "open") and o.get("transaction_type") == "SELL" and "SL" in str(o.get("order_type", ""))
+        ]
+
+        for p in positions:
+            ikey = p.get("instrument_token")
+            sym = p.get("trading_symbol", ikey)
+            net_qty = int(p.get("quantity", 0))
+            avg_buy = float(p.get("average_price") or p.get("buy_price") or 0.0)
+            ltp = float(p.get("last_price") or 0.0)
+            if avg_buy <= 0 or ltp <= avg_buy:
+                continue
+
+            prev_peak = peaks.get(ikey, avg_buy)
+            curr_peak = max(prev_peak, ltp)
+            peaks[ikey] = curr_peak
+            profit_pct = ((ltp - avg_buy) / avg_buy) * 100.0
+            peak_profit_pct = ((curr_peak - avg_buy) / avg_buy) * 100.0
+
+            if profit_pct >= 6.0:
+                is_peak_rev, rsi_val = _check_5m_rsi_peak_reversal(ikey)
+                if is_peak_rev:
+                    for o in open_sl_orders:
+                        if o.get("instrument_token") == ikey:
+                            requests.delete(f"https://{api_host}/v2/order/cancel?order_id={o['order_id']}", headers=hdrs, proxies=PROXIES, timeout=10)
+                    time.sleep(0.5)
+                    oid = _send_proxy_order(_build_order(net_qty, p["product"], ikey, "SELL", "MARKET", 0.0, 0.0, "QX_PEAK"))
+                    msg = f"[PEAK EXIT] {sym} booked at +{profit_pct:.1f}% (Rs.{ltp}) on 5m RSI({rsi_val}) reversal -> {oid}"
+                    bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] {msg}")
+                    send_telegram(msg)
+                    continue
+
+            if peak_profit_pct < 1.2:
+                continue
+
+            new_trig = round(max(avg_buy * 1.002, curr_peak * (1.0 - trail_gap_pct)), 1)
+            new_lim = round(new_trig * 0.995, 1)
+
+            for o in open_sl_orders:
+                if o.get("instrument_token") == ikey:
+                    old_trig = float(o.get("trigger_price") or 0.0)
+                    if new_trig > old_trig + 0.15:
+                        mod_payload = {
+                            "quantity": int(o["quantity"]),
+                            "validity": "DAY",
+                            "price": new_lim,
+                            "order_id": o["order_id"],
+                            "order_type": "SL",
+                            "disclosed_quantity": 0,
+                            "trigger_price": new_trig,
+                        }
+                        r = requests.put(f"https://{api_host}/v2/order/modify", headers=hdrs, json=mod_payload, proxies=PROXIES, timeout=10)
+                        if r.status_code == 200:
+                            msg = f"[TRAIL SL] {sym} Peak: Rs.{curr_peak} (+{peak_profit_pct:.1f}%) -> SL raised Rs.{old_trig} -> Rs.{new_trig}"
+                            bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] {msg}")
+                            send_telegram(msg)
+    except Exception as e:
+        bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [TRAIL ERR] {e}")
+
+def _get_orb_bg_context():
+    """Provides thread-safe token and PROXIES dict to BreadthORBEngine."""
+    bg = get_bg_state()
+    bg["access_token"] = _active_token()
+    bg["PROXIES"] = PROXIES
+    return bg
+
+def _fetch_option_ltp(inst_key: str) -> float:
+    api_host = "api" + ".upstox.com"
+    url = f"https://{api_host}/v2/market-quote/ltp"
+    r = requests.get(url, headers=_upstox_headers(), params={"instrument_key": inst_key}, proxies=PROXIES, timeout=8)
+    data = r.json().get("data", {})
+    for _, item in data.items():
+        ltp = float(item.get("last_price") or 0.0)
+        if ltp > 0.0:
+            return ltp
+    return 0.0
+
+def _execute_orb_signal(sig: dict):
+    """Selects ATM CE/PE option, places proxy bracket order, and registers spot SL/1:2 target."""
+    bg = get_bg_state()
+    params = bg.get("params", {})
+    mode = params.get("mode", "Paper Trading (Safe)")
+    idx_name = sig["index"]
+    opt_type = sig["option_type"]
+    spot_ltp = sig["spot_ltp"]
+    sym_tag = f"ORB_{idx_name}_{opt_type}"
+
+    if sym_tag in bg.setdefault("exec_syms", []):
+        return
+
+    opt_contract = get_opt(idx_name, spot_ltp, opt_type)
+    if not opt_contract:
+        bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [ORB ERR] ATM {opt_type} contract not found for {idx_name}")
+        return
+
+    inst_key = opt_contract["instrument_key"]
+    tsym = opt_contract.get("trading_symbol", inst_key)
+    lot_size = int(opt_contract.get("lot_size") or (75 if idx_name == "NIFTY" else 30))
+    lots = int(params.get("lots", 1))
+    qty = lot_size * max(1, lots)
+
+    opt_ltp = _fetch_option_ltp(inst_key)
+    if opt_ltp <= 0.0:
+        bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [ORB ERR] Invalid LTP for {tsym}")
+        return
+
+    opt_sl = round(opt_ltp * 0.75, 1)
+    opt_tgt = round(opt_ltp * 1.50, 1)
+
+    log_msg = place_bracket_order(
+        mode=mode,
+        order_api=None,
+        qty=qty,
+        prod="I",
+        inst_key=inst_key,
+        symbol=tsym,
+        ltp=opt_ltp,
+        sl_price=opt_sl,
+        tgt_price=opt_tgt,
+        tag="QX_ORB",
+    )
+    bg["exec_syms"].append(sym_tag)
+    bg["logs"].insert(0, f"[ORB 9:30] {log_msg} | Spot SL:{sig['spot_sl']} | Spot Tgt:{sig['spot_target']}")
+
+    bg.setdefault("orb_active_legs", {})[sym_tag] = {
+        "index_key": "NSE_INDEX|Nifty 50" if idx_name == "NIFTY" else "NSE_INDEX|Nifty Bank",
+        "option_type": opt_type,
+        "inst_key": inst_key,
+        "symbol": tsym,
+        "qty": qty,
+        "spot_sl": sig["spot_sl"],
+        "spot_target": sig["spot_target"],
+        "mode": mode,
+    }
+
+def _manage_orb_spot_exits(orb_engine: BreadthORBEngine):
+    """Monitors underlying index spot price for Rule 4 opposite-candle SL or 1:2 Target exit."""
+    bg = get_bg_state()
+    active_legs = bg.get("orb_active_legs") or {}
+    if not active_legs:
+        return
+
+    api_host = "api" + ".upstox.com"
+    hdrs = _upstox_headers()
+    tok = _active_token()
+
+    for sym_tag in list(active_legs.keys()):
+        leg = active_legs[sym_tag]
+        try:
+            spot_ltp = orb_engine.fetch_spot_ltp(tok, PROXIES, leg["index_key"])
+            opt_type = leg["option_type"]
+            hit_sl = (opt_type == "CE" and spot_ltp <= leg["spot_sl"]) or (opt_type == "PE" and spot_ltp >= leg["spot_sl"])
+            hit_tgt = (opt_type == "CE" and spot_ltp >= leg["spot_target"]) or (opt_type == "PE" and spot_ltp <= leg["spot_target"])
+
+            if not (hit_sl or hit_tgt):
+                continue
+
+            reason = "1:2 TARGET HIT" if hit_tgt else "SPOT SL HIT"
+            if leg["mode"] != "Paper Trading (Safe)":
+                book = requests.get(f"https://{api_host}/v2/order/retrieve-all", headers=hdrs, proxies=PROXIES, timeout=10).json().get("data") or []
+                for o in book:
+                    if o.get("instrument_token") == leg["inst_key"] and o.get("status") in ("trigger pending", "open"):
+                        requests.delete(f"https://{api_host}/v2/order/cancel?order_id={o['order_id']}", headers=hdrs, proxies=PROXIES, timeout=10)
+                time.sleep(0.5)
+                _send_proxy_order(_build_order(leg["qty"], "I", leg["inst_key"], "SELL", "MARKET", 0.0, 0.0, "ORB_EXIT"))
+
+            msg = f"[ORB EXIT - {reason}] {leg['symbol']} squared off at Spot {spot_ltp}"
+            bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] {msg}")
+            send_telegram(msg)
+            del active_legs[sym_tag]
+        except Exception as e:
+            bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [ORB EXIT ERR] {e}")
+
+def check_auto_squareoff():
+    bg = get_bg_state()
+    now_ist = datetime.now(IST)
