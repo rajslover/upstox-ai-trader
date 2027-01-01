@@ -507,3 +507,88 @@ def _manage_orb_spot_exits(orb_engine: BreadthORBEngine):
 def check_auto_squareoff():
     bg = get_bg_state()
     now_ist = datetime.now(IST)
+    if now_ist >= now_ist.replace(hour=15, minute=15, second=0, microsecond=0) and not bg.get("auto_sq_done", False):
+        bg["auto_sq_done"] = True
+        if bg.get("params", {}).get("auto_sq", True):
+            res = emergency_exit_all()
+            bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] AUTO 3:15 PM SQUARE-OFF: {res}")
+
+def _poll_telegram_commands():
+    st_data = load_state()
+    bot_tok = (get_bg_state().get("tg_token") or st_data.get("tg_token", "")).strip()
+    chat_id = str(get_bg_state().get("tg_chat") or st_data.get("tg_chat", "")).strip()
+    if not bot_tok or not chat_id:
+        return
+    bg = get_bg_state()
+    try:
+        tg_domain = "api" + ".telegram.org"
+        url = f"https://{tg_domain}/bot{bot_tok}/getUpdates"
+        resp = requests.get(url, params={"offset": bg.get("tg_offset", 0) + 1, "timeout": 2}, timeout=5).json()
+        for upd in resp.get("result") or []:
+            bg["tg_offset"] = upd["update_id"]
+            msg = upd.get("message", {})
+            if str(msg.get("chat", {}).get("id", "")) != chat_id:
+                continue
+            txt = msg.get("text", "").strip().lower()
+            if txt == "/status":
+                send_telegram(f"Engine: {'RUNNING' if bg.get('running') else 'STOPPED'} | Trades Today: {bg.get('exec_syms') or []}")
+            elif txt == "/start":
+                bg["running"] = True
+                send_telegram("24/7 Algo Engine STARTED via Telegram.")
+            elif txt == "/stop":
+                bg["running"] = False
+                send_telegram("24/7 Algo Engine STOPPED via Telegram.")
+            elif txt == "/kill":
+                res = emergency_exit_all()
+                send_telegram(f"KILL-SWITCH EXECUTED:\n{res}")
+    except Exception:
+        pass
+
+def _background_worker():
+    import scanner
+    bg = get_bg_state()
+    orb_engine = BreadthORBEngine(get_bg_state=_get_orb_bg_context, proxies=PROXIES)
+    while True:
+        try:
+            _poll_telegram_commands()
+            now_ist = datetime.now(IST)
+            if now_ist.hour == 9 and now_ist.minute == 0:
+                bg["auto_sq_done"] = False
+                bg["exec_syms"] = []
+                bg["peak_prices"] = {}
+                bg["orb_active_legs"] = {}
+
+            if bg.get("running"):
+                tok = _active_token()
+                if not tok:
+                    bg["logs"].insert(0, f"[{now_ist.strftime('%H:%M:%S')}] [WAIT] No active Upstox token found.")
+                else:
+                    check_auto_squareoff()
+                    manage_trailing_sl_and_peak_exit()
+                    _manage_orb_spot_exits(orb_engine)
+
+                    for idx_name in ("NIFTY", "BANKNIFTY"):
+                        orb_sig = orb_engine.check_breakout_signal(index_name=idx_name)
+                        if orb_sig.get("status") == "EXECUTE":
+                            _execute_orb_signal(orb_sig)
+
+                    df = scanner.run_live_scanner(bg.get("params", {}))
+                    if df is not None and not df.empty:
+                        bg["last_scan"] = df
+                        sigs = df[df["Signal"] != "WAIT"]
+                        bg["logs"].insert(
+                            0,
+                            f"[{now_ist.strftime('%H:%M:%S')}] Scanned {len(df)} instruments | Active Signals: {len(sigs)}",
+                        )
+        except Exception as e:
+            bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] [DAEMON ERR] {e}")
+        time.sleep(30)
+
+def start_background_daemon():
+    bg = get_bg_state()
+    if not bg.get("thread_started"):
+        bg["thread_started"] = True
+        t = threading.Thread(target=_background_worker, daemon=True)
+        t.start()
+        bg["logs"].insert(0, f"[{datetime.now(IST).strftime('%H:%M:%S')}] Background 24/7 Daemon Initialized.")
+
