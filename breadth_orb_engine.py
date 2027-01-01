@@ -1,12 +1,10 @@
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 import pytz
 import requests
 
 IST = pytz.timezone("Asia/Kolkata")
-
-# डिफ़ॉल्ट प्रॉक्सी मैपिंग; यदि get_bg_state() में PROXIES मौजूद है तो वह उपयोग होगा
 PROXIES: Dict[str, str] = {}
 
 NIFTY_50_KEYS: List[str] = [
@@ -78,7 +76,6 @@ BANK_NIFTY_KEYS: List[str] = [
     "NSE_EQ|INE476A01022",  # CANBK
 ]
 
-
 class BreadthORBEngine:
     """
     QuantX Pro के लिए थ्रेड-सेफ सिग्नल इंजन जो Upstox v2 API के माध्यम से
@@ -103,11 +100,11 @@ class BreadthORBEngine:
         self._daily_cache: Dict[str, Dict[str, Any]] = {}
 
     def _get_runtime_context(self) -> Dict[str, Any]:
-        """बैकग्राउंड स्टेट से टोकन और प्रॉक्सी कॉन्फ़िगरेशन पढ़ता है।"""
         bg_state = self.get_bg_state() or {}
         access_token = (
             bg_state.get("access_token")
             or bg_state.get("upstox_access_token")
+            or bg_state.get("token")
             or ""
         )
         proxies = bg_state.get("PROXIES") or bg_state.get("proxies") or self.default_proxies
@@ -129,11 +126,8 @@ class BreadthORBEngine:
         proxies: Dict[str, str],
         constituent_keys: List[str],
     ) -> Dict[str, Any]:
-        """
-        PROXIES के माध्यम से Upstox v2 मार्केट कोट API कॉल करके
-        Advances और Declines की गिनती करता है।
-        """
-        url = "https://upstox.com"
+        api_host = "api" + ".upstox.com"
+        url = f"https://{api_host}/v2/market-quote/quotes"
         params = {"instrument_key": ",".join(constituent_keys)}
 
         resp = requests.get(
@@ -141,11 +135,12 @@ class BreadthORBEngine:
             headers=self._headers(access_token),
             params=params,
             proxies=proxies,
-            timeout=10,
+            timeout=12,
         )
-        resp.raise_for_status()
-        payload = resp.json().get("data", {})
+        if resp.status_code != 200:
+            raise ValueError(f"Market Quote HTTP {resp.status_code}: {resp.text[:200]}")
 
+        payload = resp.json().get("data", {})
         advances = 0
         declines = 0
         unchanged = 0
@@ -190,32 +185,53 @@ class BreadthORBEngine:
         proxies: Dict[str, str],
         index_key: str,
     ) -> Dict[str, float]:
-        """
-        09:15 से 09:29 IST तक की 1-मिनट कैंडल्स को मिलाकर पहली 15-मिनट की कैंडल बनाता है।
-        """
+        api_host = "api" + ".upstox.com"
         encoded_key = index_key.replace("|", "%7C").replace(" ", "%20")
-        url = f"https://upstox.com{encoded_key}/1minute"
+        url_intra = f"https://{api_host}/v2/historical-candle/intraday/{encoded_key}/1minute"
 
         resp = requests.get(
-            url,
+            url_intra,
             headers=self._headers(access_token),
             proxies=proxies,
-            timeout=10,
+            timeout=12,
         )
-        resp.raise_for_status()
-        candles = resp.json().get("data", {}).get("candles", [])
+        candles = []
+        if resp.status_code == 200 and resp.text.strip():
+            candles = resp.json().get("data", {}).get("candles", [])
+
+        # यदि ऑफ-मार्केट होने के कारण intraday खाली है, तो पिछले ट्रेडिंग दिन का historical डेटा लाएं
+        if not candles:
+            to_date = datetime.now(IST).strftime("%Y-%m-%d")
+            from_date = (datetime.now(IST) - timedelta(days=5)).strftime("%Y-%m-%d")
+            url_hist = f"https://{api_host}/v2/historical-candle/{encoded_key}/1minute/{to_date}/{from_date}"
+            resp_hist = requests.get(
+                url_hist,
+                headers=self._headers(access_token),
+                proxies=proxies,
+                timeout=12,
+            )
+            if resp_hist.status_code == 200 and resp_hist.text.strip():
+                candles = resp_hist.json().get("data", {}).get("candles", [])
+
+        if not candles:
+            raise ValueError(f"{index_key} के लिए 1-मिनट कैंडल डेटा उपलब्ध नहीं है।")
+
+        # सबसे ताज़ा ट्रेडिंग तारीख की 09:15 से 09:29 IST कैंडल्स चुनें
+        latest_ts = datetime.fromisoformat(candles[0][0]).astimezone(IST)
+        target_date = latest_ts.date()
 
         orb_candles = []
         for candle in candles:
             ts = datetime.fromisoformat(candle[0]).astimezone(IST)
-            if ts.hour == 9 and 15 <= ts.minute < 30:
+            if ts.date() == target_date and ts.hour == 9 and 15 <= ts.minute < 30:
                 orb_candles.append(candle)
 
         if not orb_candles:
-            raise ValueError(f"{index_key} के लिए 09:15-09:30 AM कैंडल डेटा उपलब्ध नहीं है।")
+            raise ValueError(f"{target_date} की 09:15-09:30 AM कैंडल नहीं मिली।")
 
         orb_candles.sort(key=lambda c: c[0])
         return {
+            "date": str(target_date),
             "open": float(orb_candles[0][1]),
             "high": max(float(c[2]) for c in orb_candles),
             "low": min(float(c[3]) for c in orb_candles),
@@ -228,8 +244,8 @@ class BreadthORBEngine:
         proxies: Dict[str, str],
         index_key: str,
     ) -> float:
-        """PROXIES के माध्यम से इंडेक्स का लाइव स्पॉट LTP प्राप्त करता है।"""
-        url = "https://upstox.com"
+        api_host = "api" + ".upstox.com"
+        url = f"https://{api_host}/v2/market-quote/ltp"
         params = {"instrument_key": index_key}
         resp = requests.get(
             url,
@@ -238,7 +254,8 @@ class BreadthORBEngine:
             proxies=proxies,
             timeout=8,
         )
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            raise ValueError(f"Spot LTP HTTP {resp.status_code}: {resp.text[:150]}")
         data = resp.json().get("data", {})
         for _, item in data.items():
             ltp = float(item.get("last_price") or 0.0)
@@ -247,9 +264,6 @@ class BreadthORBEngine:
         raise ValueError(f"{index_key} का LTP प्राप्त करने में विफल।")
 
     def build_daily_setup(self, index_name: str = "NIFTY") -> Dict[str, Any]:
-        """
-        सुबह 09:30 AM IST के बाद नियम 1 से 4 की जाँच करता है और सेटअप को कैश करता है।
-        """
         now_ist = datetime.now(IST)
         today_str = now_ist.strftime("%Y-%m-%d")
         cache_key = f"{today_str}_{index_name.upper()}"
@@ -257,7 +271,6 @@ class BreadthORBEngine:
         if cache_key in self._daily_cache:
             return self._daily_cache[cache_key]
 
-        # नियम 1: सुबह 09:30 AM IST से पहले डेटा चेक न करें
         if now_ist.hour < 9 or (now_ist.hour == 9 and now_ist.minute < 30):
             return {
                 "status": "WAIT",
@@ -269,23 +282,3 @@ class BreadthORBEngine:
         proxies = ctx["proxies"]
 
         if not access_token:
-            return {"status": "ERROR", "reason": "get_bg_state() में access_token नहीं मिला।"}
-
-        if index_name.upper() == "BANKNIFTY":
-            index_key = "NSE_INDEX|Nifty Bank"
-            constituents = BANK_NIFTY_KEYS
-        else:
-            index_key = "NSE_INDEX|Nifty 50"
-            constituents = NIFTY_50_KEYS
-
-        breadth = self.fetch_market_breadth(access_token, proxies, constituents)
-        total = breadth["total"]
-        if total == 0:
-            return {"status": "ERROR", "reason": "स्टॉक कोट डेटा खाली मिला।"}
-
-        adv_ratio = breadth["advances"] / total
-        dec_ratio = breadth["declines"] / total
-
-        # नियम 2: एक दिशा में कम से कम 70% (Nifty में 35/50) स्टॉक्स होना ज़रूरी
-        if adv_ratio >= self.min_breadth_ratio:
-            bias = "BUY"
