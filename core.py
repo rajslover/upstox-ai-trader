@@ -285,3 +285,6 @@ def emergency_exit_all():
         actions.append(f"Square-Off Err: {e}")
     bg["running"] = False
     bg["orb_active_legs"] = {}
+    send_telegram("KILL-SWITCH:\n" + ("\n".join(actions) if actions else "No active positions."))
+    return actions
+
