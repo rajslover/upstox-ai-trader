@@ -301,3 +301,128 @@ def _render_algo_tab():
             pick_sym = m1.selectbox("⚡ Manual Live Execute Any Active Signal Now:", sig_df["Symbol"].tolist(), key="man_live_sym")
             m2.markdown("<div style='padding-top:28px;'></div>", unsafe_allow_html=True)
             if m2.button("🚀 EXECUTE LIVE NOW", use_container_width=True, type="primary", key="btn_man_live_exec"):
+                row = sig_df[sig_df["Symbol"] == pick_sym].iloc[0]
+                sl_d = float(row["ATR"]) * 1.5
+                ltp_v = float(row["LTP"])
+                rr_v = float(cur_p.get("rr_ratio", 2.0))
+                if row["Segment"] == "INDEX":
+                    opt = core.get_opt(pick_sym, ltp_v, "CE" if "CE" in row["Signal"] else "PE")
+                    if opt:
+                        q_api = upstox_client.MarketQuoteApi(core.get_api_client())
+                        oltp = float(list(q_api.ltp(symbol=opt["instrument_key"], api_version="2.0").data.values())[0].last_price)
+                        qty = int(opt["lot_size"]) * int(lots)
+                        msg = core.place_bracket_order("Live Trading (Real Money)", None, qty, "I", opt["instrument_key"], opt["trading_symbol"], oltp, oltp * (1 - sl_pct / 100), oltp * (1 + (sl_pct * rr_v) / 100), tag="QX_MAN")
+                        bg["logs"].insert(0, msg)
+                        live_syms.append(pick_sym)
+                        st.success(msg)
+                else:
+                    qty = max(1, int((float(capital) * (float(risk_pct) / 100)) / max(sl_d, 1.0)))
+                    p_code = "D" if "Delivery" in prod_type else "I"
+                    msg = core.place_bracket_order("Live Trading (Real Money)", None, qty, p_code, row["Token"], pick_sym, ltp_v, ltp_v - sl_d, ltp_v + (sl_d * rr_v), tag="QX_MAN")
+                    bg["logs"].insert(0, msg)
+                    live_syms.append(pick_sym)
+                    st.success(msg)
+    else:
+        st.info("Click '🔍 SCAN NOW' or '▶️ START 24/7 ENGINE' to populate the live shares & signals table.")
+
+def _render_token_tab(funds: dict):
+    st.markdown('<div class="qx-sec-hdr">🔑 Token & Alerts (Upstox OAuth + Telegram)</div>', unsafe_allow_html=True)
+    saved = core.load_state() if hasattr(core, "load_state") else {}
+    st.info(f"👤 {funds.get('user_name', 'TRADER')} | Available Margin: ₹{funds.get('available_margin', 0.0):,.2f}")
+    api_key = st.text_input("API Key", value=saved.get("api_key", ""), type="password", key="upx_api_key")
+    api_secret = st.text_input("API Secret", value=saved.get("api_secret", ""), type="password", key="upx_api_secret")
+    redirect_uri = st.text_input("Redirect URI", value="https://127.0.0.1", key="upx_redir")
+
+    if api_key:
+        enc = urllib.parse.quote(redirect_uri.strip(), safe="")
+        host = "api" + ".upstox.com"
+        st.link_button("🔗 Step 1 Login to Upstox", f"https://{host}/v2/login/authorization/dialog?response_type=code&client_id={api_key.strip()}&redirect_uri={enc}", use_container_width=True)
+
+    auth_code = st.text_input("Paste code=... from Redirect URL", key="upx_auth_code")
+    if st.button("⚡ Generate & Save Daily Access Token", use_container_width=True) and api_key and api_secret and auth_code:
+        host = "api" + ".upstox.com"
+        form = {"code": auth_code.strip(), "client_id": api_key.strip(), "client_secret": api_secret.strip(), "redirect_uri": redirect_uri.strip(), "grant_" + "type": "authorization_code"}
+        resp = requests.post(f"https://{host}/v2/login/authorization/token", headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}, data=form, timeout=10).json()
+        if resp.get("access_token"):
+            tok_val = resp["access_token"]
+            st.session_state["tok"] = tok_val
+            _sync_bg_credentials(token=tok_val)
+            if hasattr(core, "save_state"):
+                core.save_state(token=tok_val, api_key=api_key.strip(), api_secret=api_secret.strip())
+            st.success("Daily Access Token Saved!")
+            st.rerun()
+        else:
+            st.error(f"Token Failed: {resp}")
+
+    direct_tok = st.text_input("Or Paste Token Directly", value=st.session_state.get("tok", saved.get("token", "")), type="password", key="direct_tok")
+    if direct_tok and direct_tok.strip() != st.session_state.get("tok", ""):
+        clean_tok = direct_tok.strip()
+        st.session_state["tok"] = clean_tok
+        _sync_bg_credentials(token=clean_tok)
+        if hasattr(core, "save_state"):
+            core.save_state(token=clean_tok, api_key=api_key.strip(), api_secret=api_secret.strip())
+        st.rerun()
+
+    tg_tok = st.text_input("Telegram Bot Token", value=saved.get("tg_token", ""), type="password", key="tg_bot_tok")
+    tg_chat = st.text_input("Authorized Chat ID", value=saved.get("tg_chat", ""), key="tg_chat_id")
+    if st.button("💾 Save & Test Telegram", use_container_width=True):
+        _sync_bg_credentials(tg_token=tg_tok.strip(), tg_chat=tg_chat.strip())
+        if hasattr(core, "save_state"):
+            core.save_state(tg_token=tg_tok.strip(), tg_chat=tg_chat.strip())
+        if hasattr(core, "send_telegram"):
+            core.send_telegram("QuantX Pro Connected!")
+        st.success("Saved!")
+
+def render():
+    saved = core.load_state() if hasattr(core, "load_state") else {}
+    if not st.session_state.get("tok") and saved.get("token"):
+        st.session_state["tok"] = saved["token"]
+    _sync_bg_credentials(token=st.session_state.get("tok", ""), tg_token=saved.get("tg_token", ""), tg_chat=saved.get("tg_chat", ""))
+
+    bg = core.get_bg_state() if hasattr(core, "get_bg_state") else {}
+    theme_keys = list(THEME_CONFIGS.keys())
+    saved_theme = st.session_state.get("ui_theme") or saved.get("ui_theme") or theme_keys[0]
+    if saved_theme not in theme_keys:
+        saved_theme = theme_keys[0]
+
+    funds = fetch_upstox_profile_and_funds(st.session_state.get("tok", ""))
+    st.session_state["upx_funds"] = funds
+
+    st.markdown(_build_theme_css(saved_theme), unsafe_allow_html=True)
+    _render_terminal_header(funds, saved_theme, bool(bg.get("running")))
+
+    ctrl_l, ctrl_r = st.columns(2)
+    with ctrl_l:
+        selected_theme = st.selectbox("🎨 Color & Terminal Theme", theme_keys, index=theme_keys.index(saved_theme), key="ui_theme_selector", label_visibility="collapsed")
+    with ctrl_r:
+        nav_mode = st.selectbox("📐 Navigation View", ["📑 Top Tab Bar", "🧭 Dropdown Menu View"], index=0, key="ui_nav_mode", label_visibility="collapsed")
+
+    if selected_theme != st.session_state.get("ui_theme"):
+        st.session_state["ui_theme"] = selected_theme
+        if hasattr(core, "save_state"):
+            try:
+                core.save_state(ui_theme=selected_theme)
+            except Exception:
+                pass
+        st.rerun()
+
+    tab_names = ["🤖 Algo Engine", "📈 Pro Charts & AI", "🟩 Heatmaps & Views", "💼 Portfolio & P&L", "⛓️ Option Chain", "🔬 AI Research", "🧪 Backtester", "📜 Audit Logs", "🔑 Token & Alerts"]
+
+    if nav_mode == "🧭 Dropdown Menu View":
+        active_sec = st.selectbox("Select Terminal Module", tab_names, key="ui_module_jump")
+        idx = tab_names.index(active_sec)
+        if idx == 0:
+            _render_algo_tab()
+        elif idx == 8:
+            _render_token_tab(funds)
+        else:
+            slots = [st.container() if i == (idx - 1) else st.empty() for i in range(7)]
+            render_extra_tabs(*slots)
+    else:
+        tab_algo, tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs, tab_tok = st.tabs(tab_names)
+        with tab_algo:
+            _render_algo_tab()
+        with tab_tok:
+            _render_token_tab(funds)
+        render_extra_tabs(tab_chart, tab_heat, tab_port, tab_oc, tab_res, tab_bt, tab_logs)
+
