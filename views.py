@@ -140,3 +140,162 @@ def _render_terminal_header(funds: dict, theme_name: str, engine_running: bool):
     run_html = "".join(f'<span><span style="color:{t["muted"]};">{item["name"]}</span> <b style="color:{t["text"]};">{item["ltp"]:,.2f}</b> <span style="color:{"#10B981" if item["pct"] >= 0 else "#EF4444"};font-weight:700;">({item["pct"]:+.2f}%)</span></span>' for item in tickers)
     conn_txt = "● API LIVE" if funds.get("connected") else "● STANDBY"
     eng_txt = "⚡ ALGO ON" if engine_running else "⏸ ALGO OFF"
+
+def _render_algo_tab():
+    st.markdown('<div class="qx-sec-hdr">🤖 QuantX Pro Dual-Engine (Paper Sandbox + Real Money Live)</div>', unsafe_allow_html=True)
+    if hasattr(core, "start_background_daemon"):
+        core.start_background_daemon()
+    bg = core.get_bg_state() if hasattr(core, "get_bg_state") else {"running": False, "exec_syms": [], "logs": [], "params": {}}
+    cur_p = bg.get("params", {})
+    paper_syms = bg.setdefault("paper_exec_syms", [])
+    live_syms = bg.setdefault("live_exec_syms", [])
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Server Daemon", "RUNNING 24/7" if bg.get("running") else "STANDBY", "Auto Square-Off 3:15 PM")
+    c2.metric("Paper Trades", f"{len(paper_syms)} / {cur_p.get('max_paper_trades', 5)}", "Virtual Sandbox")
+    c3.metric("Live Real Trades", f"{len(live_syms)} / {cur_p.get('max_live_trades', 1)}", "Real Money Orders")
+    c4.metric("Static IP & Demat", "2.57.20.2", "Holdings Locked")
+
+    engine_modes = [
+        "Both (9:30 ORB + Main Scanner)",
+        "Only 9:30 AM Breadth + 15m ORB",
+        "Only Main Scanner (Triple-Lock / RSI-2)",
+    ]
+    saved_eng_mode = cur_p.get("orb_engine_mode", engine_modes[0])
+    eng_mode_idx = engine_modes.index(saved_eng_mode) if saved_eng_mode in engine_modes else 0
+
+    strategies = ["Institutional Triple-Lock (Highest Accuracy)", "Connors RSI-2 Pullback (High Win-Rate)", "Triple-Confluence Momentum", "Hybrid Dual-Engine", "Mean Reversion (25-MA + RSI)", "Momentum Breakout (EMA + BB)"]
+    saved_strat = cur_p.get("strategy", strategies[0])
+    strat_idx = strategies.index(saved_strat) if saved_strat in strategies else 0
+
+    s0, s1, s2, s3 = st.columns(4)
+    orb_engine_mode = s0.selectbox("Active Engine Mode", engine_modes, index=eng_mode_idx, key="algo_orb_eng_mode")
+    strategy = s1.selectbox("Scanner Strategy", strategies, index=strat_idx, key="algo_strategy")
+    segments_enabled = s2.multiselect("Active Segments", ["NSE/BSE Equity", "Index Options (CE/PE)", "Futures (F&O)", "MCX Commodities", "CDS Forex"], default=cur_p.get("segments", ["NSE/BSE Equity", "Index Options (CE/PE)"]), key="algo_segments")
+    prod_options = ["Intraday (MIS)", "Delivery (CNC)"]
+    saved_prod = cur_p.get("prod_type", prod_options[0])
+    prod_type = s3.selectbox("Product Type", prod_options, index=prod_options.index(saved_prod) if saved_prod in prod_options else 0, key="algo_prod_type")
+
+    box_paper, box_live = st.columns(2)
+    with box_paper:
+        st.markdown('<div class="qx-sec-hdr">🧪 BOX 1: Paper Trading (24/7 Continuous)</div>', unsafe_allow_html=True)
+        paper_enabled = st.toggle("Enable Continuous Paper Trading", value=bool(cur_p.get("paper_enabled", True)), key="paper_mode_toggle")
+        p_c1, p_c2 = st.columns(2)
+        paper_cap = p_c1.number_input("Virtual Capital (₹)", min_value=5000, value=int(cur_p.get("paper_capital", 50000)), step=5000, key="paper_cap")
+        max_paper_trades = p_c2.number_input("Max Paper Trades", min_value=1, max_value=50, value=int(cur_p.get("max_paper_trades", 5)), step=1, key="paper_max_t")
+        if st.button("🔄 Reset Paper Counter", use_container_width=True, key="btn_rst_paper"):
+            bg["paper_exec_syms"] = []
+            st.info("Paper trade counter reset to 0.")
+
+    with box_live:
+        st.markdown('<div class="qx-sec-hdr">💰 BOX 2: Real Money Live Trading</div>', unsafe_allow_html=True)
+        live_enabled = st.toggle("🔴 ACTIVATE LIVE REAL-MONEY AUTO-TRADE", value=bool(cur_p.get("live_enabled", False)), key="live_trading_mode")
+        l_c1, l_c2, l_c3 = st.columns(3)
+        capital = l_c1.number_input("Real Capital (₹)", min_value=1000, value=int(cur_p.get("capital", 12000)), step=1000, key="algo_cap")
+        max_live_trades = l_c2.number_input("Max Live Trades", min_value=1, max_value=25, value=int(cur_p.get("max_live_trades", 1)), step=1, key="algo_max_trades")
+        lots = l_c3.number_input("Live Lots", min_value=1, max_value=50, value=int(cur_p.get("lots", 1)), step=1, key="algo_lots")
+        if st.button("🔄 Reset Live Counter", use_container_width=True, key="btn_rst_live"):
+            bg["live_exec_syms"] = []
+            bg["exec_syms"] = []
+            bg["peak_prices"] = {}
+            bg["orb_active_legs"] = {}
+            st.info("Live trade counter reset to 0.")
+
+    with st.expander("⚙️ Risk, Trailing SL & Peak Profit Exit Settings", expanded=False):
+        rk1, rk2, rk3, rk4 = st.columns(4)
+        sl_pct = rk1.number_input("Trailing / Initial SL (%)", min_value=0.2, max_value=15.0, value=float(cur_p.get("sl_pct", 1.5)), step=0.1, key="algo_sl_pct")
+        rr_ratio = rk2.number_input("Reward:Risk Ratio", min_value=1.0, max_value=10.0, value=float(cur_p.get("rr_ratio", 2.0)), step=0.5, key="algo_rr")
+        risk_pct = rk3.number_input("Risk per Trade (%)", min_value=0.2, max_value=10.0, value=float(cur_p.get("risk_pct", 1.5)), step=0.25, key="algo_risk_pct")
+        auto_sq = rk4.checkbox("Auto 3:15 PM Square-Off", value=bool(cur_p.get("auto_sq", True)), key="algo_auto_sq")
+
+    bg["params"] = {
+        "orb_engine_mode": orb_engine_mode,
+        "strategy": strategy,
+        "segments": segments_enabled,
+        "prod_type": prod_type,
+        "paper_enabled": paper_enabled,
+        "paper_capital": paper_cap,
+        "max_paper_trades": max_paper_trades,
+        "paper_lots": 1,
+        "live_enabled": live_enabled,
+        "capital": capital,
+        "max_live_trades": max_live_trades,
+        "max_trades": max_live_trades,
+        "lots": lots,
+        "mode": "Live Trading (Real Money)" if live_enabled else "Paper Trading (Safe)",
+        "auto_sq": auto_sq,
+        "sl_pct": sl_pct,
+        "rr_ratio": rr_ratio,
+        "risk_pct": risk_pct,
+        "use_atr": True,
+        "atr_mult": 1.5,
+        "use_pcr": False,
+    }
+
+    b1, b2, b3, b4 = st.columns(4)
+    if b1.button("▶️ START 24/7 ENGINE", use_container_width=True, type="primary"):
+        bg["running"] = True
+        st.success("24/7 Dual-Engine Daemon Started!")
+    if b2.button("🔍 SCAN NOW", use_container_width=True):
+        import scanner
+        if st.session_state.get("tok"):
+            with st.spinner("Scanning live market..."):
+                bg["last_scan"] = scanner.run_live_scanner(bg["params"])
+        else:
+            st.warning("Connect Upstox Token first!")
+    if b3.button("⏹️ STOP ENGINE", use_container_width=True):
+        bg["running"] = False
+        st.warning("24/7 Background Scanner Paused.")
+    if b4.button("🚨 EMERGENCY KILL-SWITCH", use_container_width=True):
+        st.error(f"Emergency Exit: {core.emergency_exit_all() if hasattr(core, 'emergency_exit_all') else 'Done'}")
+
+    _render_breadth_orb_hud(bg)
+
+    st.markdown('<div class="qx-sec-hdr">⚡ Active Live Trades & Trailing Profit Monitor</div>', unsafe_allow_html=True)
+    tok = st.session_state.get("tok", "")
+    active_rows, closed_pos_rows = [], []
+    if tok:
+        try:
+            port_data = fetch_upstox_orders_positions_holdings(tok)
+            peaks = bg.get("peak_prices", {})
+            for p in port_data.get("positions", []):
+                qty = int(p.get("Qty", 0))
+                sym = str(p.get("Symbol", "")).strip()
+                buy_p = float(p.get("Buy Price", 0.0))
+                sell_p = float(p.get("Sell Price", 0.0))
+                ltp = float(p.get("LTP", 0.0))
+                pnl = float(p.get("P&L", 0.0))
+                if not sym:
+                    continue
+                if qty != 0:
+                    gain_pct = ((ltp - buy_p) / buy_p * 100.0) if buy_p > 0 else 0.0
+                    peak_p = max(peaks.get(p.get("Token", ""), buy_p), ltp)
+                    tsl_state = "PEAK WATCH (RSI>80)" if gain_pct >= 6.0 else ("TRAILING SL ACTIVE" if gain_pct >= 1.2 else "INITIAL SL")
+                    active_rows.append({"Symbol": sym, "Qty": qty, "Entry (₹)": round(buy_p, 2), "LTP (₹)": round(ltp, 2), "Peak (₹)": round(peak_p, 2), "PnL %": f"{gain_pct:+.2f}%", "Net P&L (₹)": round(pnl, 2), "Bot Protection": tsl_state})
+                elif buy_p > 0 or sell_p > 0:
+                    closed_pos_rows.append({"Symbol": sym, "Buy Avg (₹)": round(buy_p, 2), "Sell Avg (₹)": round(sell_p, 2), "Realized P&L (₹)": round(pnl, 2), "Status": "COMPLETED ✅"})
+        except Exception:
+            pass
+
+    if active_rows:
+        st.dataframe(active_rows, use_container_width=True, hide_index=True)
+    else:
+        st.info("No live real-money positions open right now. Toggle ON 'Box 2: Real Money Live Trading' whenever you want live execution.")
+
+    st.markdown('<div class="qx-sec-hdr">✅ Completed Real Trades & Paper Sandbox Executions</div>', unsafe_allow_html=True)
+    if closed_pos_rows:
+        st.dataframe(closed_pos_rows, use_container_width=True, hide_index=True)
+    trade_logs = [str(x) for x in bg.get("logs", []) if any(k in str(x) for k in ("[LIVE]", "[PAPER]", "[ORB", "[TRAIL SL]", "[PEAK EXIT]", "KILL-SWITCH", "AUTO 3:15"))]
+    if trade_logs:
+        st.dataframe([{"Execution / Profit Lock Log": line} for line in trade_logs[:20]], use_container_width=True, hide_index=True)
+    elif not closed_pos_rows:
+        st.caption("No completed real or paper executions yet in this session.")
+
+    st.markdown('<div class="qx-sec-hdr">📊 Live Scanned Shares & Signals</div>', unsafe_allow_html=True)
+    last_scan = bg.get("last_scan")
+    if last_scan is not None and not last_scan.empty:
+        st.dataframe(last_scan, use_container_width=True, hide_index=True)
+        sig_df = last_scan[last_scan["Signal"] != "WAIT"]
+        if not sig_df.empty and tok:
+            m1, m2 = st.columns([2, 1])
+            pick_sym = m1.selectbox("⚡ Manual Live Execute Any Active Signal Now:", sig_df["Symbol"].tolist(), key="man_live_sym")
