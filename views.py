@@ -299,3 +299,5 @@ def _render_algo_tab():
         if not sig_df.empty and tok:
             m1, m2 = st.columns([2, 1])
             pick_sym = m1.selectbox("⚡ Manual Live Execute Any Active Signal Now:", sig_df["Symbol"].tolist(), key="man_live_sym")
+            m2.markdown("<div style='padding-top:28px;'></div>", unsafe_allow_html=True)
+            if m2.button("🚀 EXECUTE LIVE NOW", use_container_width=True, type="primary", key="btn_man_live_exec"):
