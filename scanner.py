@@ -206,3 +206,92 @@ def run_live_scanner(params: dict):
                 prod = "D" if "Delivery" in params.get("prod_type", "") else "I"
                 if run_paper:
                     p_qty = max(1, int((float(params.get("paper_capital", 50000)) * (float(params.get("risk_pct", 1.5)) / 100)) / max(sl_d, 1.0)))
+                    bg["logs"].insert(0, core.place_bracket_order("Paper Trading (Safe)", order_api, p_qty, prod, row["Token"], sym, ltp_v, ltp_v - sl_d, ltp_v + (sl_d * rr), tag="QX_P_STK"))
+                    paper_list.append(sym)
+                if run_live:
+                    l_qty = max(1, int((float(params.get("capital", 12000)) * (float(params.get("risk_pct", 1.5)) / 100)) / max(sl_d, 1.0)))
+                    bg["logs"].insert(0, core.place_bracket_order("Live Trading (Real Money)", order_api, l_qty, prod, row["Token"], sym, ltp_v, ltp_v - sl_d, ltp_v + (sl_d * rr), tag="QX_L_STK"))
+                    live_list.append(sym)
+                    exec_list.append(sym)
+        except Exception as e:
+            bg["logs"].insert(0, f"[ERR] {sym}: {e}")
+    return sdf
+
+def run_backtest(
+    token_key: str,
+    dev_trig: float,
+    rsi_trig: float,
+    sl_pct: float,
+    rr_ratio: float,
+    strat_mode: str = "Connors RSI-2 Pullback",
+):
+    hist_api = upstox_client.HistoryApi(core.get_api_client())
+    today_str = datetime.now(core.IST).strftime("%Y-%m-%d")
+    from_date = (datetime.now(core.IST) - timedelta(days=340)).strftime("%Y-%m-%d")
+    raw = hist_api.get_historical_candle_data1(
+        instrument_key=token_key,
+        interval="day",
+        to_date=today_str,
+        from_date=from_date,
+        api_version="2.0",
+    ).data.candles
+    df = (
+        compute_indicators(
+            pd.DataFrame(raw, columns=["ts", "open", "high", "low", "close", "volume", "oi"])
+            .iloc[::-1]
+            .reset_index(drop=True)
+        )
+        .tail(90)
+        .reset_index(drop=True)
+    )
+    trades, in_pos, entry_p, sl_p, tgt_p, entry_dt = [], False, 0.0, 0.0, 0.0, ""
+    for i in range(len(df)):
+        row, dt_str = df.iloc[i], str(df.iloc[i]["ts"])[:10]
+        if in_pos:
+            if row["low"] <= sl_p:
+                trades.append(
+                    {
+                        "Entry Date": entry_dt,
+                        "Exit Date": dt_str,
+                        "Entry": round(entry_p, 2),
+                        "Exit": round(sl_p, 2),
+                        "Result": "SL HIT 🔴",
+                        "PnL %": round(((sl_p - entry_p) / entry_p) * 100, 2),
+                    }
+                )
+                in_pos = False
+            elif row["high"] >= tgt_p:
+                trades.append(
+                    {
+                        "Entry Date": entry_dt,
+                        "Exit Date": dt_str,
+                        "Entry": round(entry_p, 2),
+                        "Exit": round(tgt_p, 2),
+                        "Result": "TARGET 🟢",
+                        "PnL %": round(((tgt_p - entry_p) / entry_p) * 100, 2),
+                    }
+                )
+                in_pos = False
+        else:
+            c, ema200 = float(row["close"]), float(row["ema_200"])
+            rsi2 = float(row["rsi_2"]) if not np.isnan(row["rsi_2"]) else 50.0
+            rsi14 = float(row["rsi_14"]) if not np.isnan(row["rsi_14"]) else 50.0
+            dev = ((c - row["sma_25"]) / row["sma_25"]) * 100 if row["sma_25"] else 0.0
+            ema_bull = float(row["ema_9"]) > float(row["ema_21"])
+            vol_ok = float(row["volume"]) > float(row["vol_avg"]) * 1.2 if not np.isnan(row["vol_avg"]) else True
+
+            trigger = False
+            if "Triple-Lock" in strat_mode:
+                trigger = (c > ema200) and (rsi2 <= 15) and ema_bull and vol_ok
+            elif "Connors" in strat_mode:
+                trigger = (c > ema200) and (rsi2 <= 10)
+            else:
+                trigger = (dev <= -abs(dev_trig)) and (rsi14 <= rsi_trig)
+
+            if trigger:
+                entry_p = c
+                sl_p = entry_p * (1.0 - sl_pct / 100.0)
+                tgt_p = entry_p * (1.0 + (sl_pct * rr_ratio) / 100.0)
+                entry_dt = dt_str
+                in_pos = True
+    return pd.DataFrame(trades)
