@@ -140,6 +140,83 @@ def _render_terminal_header(funds: dict, theme_name: str, engine_running: bool):
     run_html = "".join(f'<span><span style="color:{t["muted"]};">{item["name"]}</span> <b style="color:{t["text"]};">{item["ltp"]:,.2f}</b> <span style="color:{"#10B981" if item["pct"] >= 0 else "#EF4444"};font-weight:700;">({item["pct"]:+.2f}%)</span></span>' for item in tickers)
     conn_txt = "● API LIVE" if funds.get("connected") else "● STANDBY"
     eng_txt = "⚡ ALGO ON" if engine_running else "⏸ ALGO OFF"
+def _render_breadth_orb_hud(bg: dict):
+    """Renders live 9:30 AM Market Breadth (Advances vs Declines) & 15-Min ORB status cards."""
+    st.markdown('<div class="qx-sec-hdr">📡 9:30 AM Market Breadth & 15-Minute ORB Live Monitor</div>', unsafe_allow_html=True)
+
+    col_hdr1, col_hdr2 = st.columns([3, 1])
+    with col_hdr1:
+        st.caption("Rule 1: Wait till 9:30 AM | Rule 2: 35+ Stocks in 1 Direction | Rule 3: 15m High/Low Breakout | Rule 4: Opposite SL & 1:2 Target")
+    with col_hdr2:
+        if st.button("🔄 Refresh 9:30 Breadth & ORB", use_container_width=True, key="btn_refresh_orb_hud"):
+            tok = core._active_token() if hasattr(core, "_active_token") else st.session_state.get("tok", "")
+            if not tok:
+                st.warning("Connect Upstox Token first!")
+            else:
+                try:
+                    from breadth_orb_engine import BreadthORBEngine, NIFTY_50_KEYS, BANK_NIFTY_KEYS
+                    def _ctx():
+                        state = core.get_bg_state()
+                        state["access_token"] = tok
+                        state["PROXIES"] = core.PROXIES
+                        return state
+
+                    eng = BreadthORBEngine(get_bg_state=_ctx, proxies=core.PROXIES)
+                    for idx_key, sym_lbl, c_keys in [
+                        ("NSE_INDEX|Nifty 50", "nifty", NIFTY_50_KEYS),
+                        ("NSE_INDEX|Nifty Bank", "banknifty", BANK_NIFTY_KEYS),
+                    ]:
+                        br = eng.fetch_market_breadth(tok, core.PROXIES, c_keys)
+                        orb = eng.fetch_first_15m_candle(tok, core.PROXIES, idx_key)
+                        rng = round(orb["high"] - orb["low"], 2)
+                        adv_ok = br["advances"] >= int(br["total"] * 0.70)
+                        dec_ok = br["declines"] >= int(br["total"] * 0.70)
+                        bias = "BUY (CE)" if adv_ok else ("SELL (PE)" if dec_ok else "NO_TRADE")
+                        bg[f"breadth_orb_{sym_lbl}"] = {
+                            "status": "ARMED" if bias != "NO_TRADE" else "NO_TRADE",
+                            "bias": bias,
+                            "breadth": br,
+                            "orb_high": round(orb["high"], 2),
+                            "orb_low": round(orb["low"], 2),
+                            "entry_trigger": round(orb["high"] if adv_ok else orb["low"], 2),
+                            "stop_loss": round(orb["low"] if adv_ok else orb["high"], 2),
+                            "target_1_2": round((orb["high"] + 2 * rng) if adv_ok else (orb["low"] - 2 * rng), 2),
+                            "date": orb.get("date", ""),
+                        }
+                except Exception as e:
+                    st.error(f"Breadth Fetch Error: {e}")
+
+    c_nifty, c_bnf = st.columns(2)
+    for col_box, title, state_key in [
+        (c_nifty, "NIFTY 50 (50 Stocks)", "breadth_orb_nifty"),
+        (c_bnf, "BANK NIFTY (Banking Stocks)", "breadth_orb_banknifty"),
+    ]:
+        with col_box:
+            info = bg.get(state_key)
+            if not info:
+                st.info(f"**{title}:** Waiting for 9:30 AM evaluation (or click Refresh above).")
+                continue
+
+            br = info.get("breadth") or {}
+            adv = br.get("advances", 0)
+            dec = br.get("declines", 0)
+            tot = br.get("total", 0)
+            status = info.get("status", "WAIT")
+            bias = info.get("bias", "-")
+
+            m1, m2, m3 = st.columns(3)
+            m1.metric(f"{title}", f"{status}", f"Bias: {bias}")
+            m2.metric("Advances 🟢", f"{adv} / {tot}", f"Intraday >Open: {br.get('intraday_advances', 0)}")
+            m3.metric("Declines 🔴", f"{dec} / {tot}", f"Intraday <Open: {br.get('intraday_declines', 0)}")
+
+            if "orb_high" in info:
+                st.caption(
+                    f"15m Range: **High {info['orb_high']}** | **Low {info['orb_low']}** | "
+                    f"Trigger: **{info.get('entry_trigger')}** | Spot SL: **{info.get('stop_loss')}** | "
+                    f"1:2 Target: **{info.get('target_1_2')}**"
+                )
+            elif info.get("reason"):
+                st.caption(f"ℹ️ {info['reason']}")
 
 def _render_algo_tab():
     st.markdown('<div class="qx-sec-hdr">🤖 QuantX Pro Dual-Engine (Paper Sandbox + Real Money Live)</div>', unsafe_allow_html=True)
